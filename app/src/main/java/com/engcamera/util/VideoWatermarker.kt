@@ -21,7 +21,10 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.engcamera.data.DynamicValues
+import com.engcamera.data.FieldType
+import com.engcamera.data.TemplateBackend
 import com.engcamera.data.WatermarkState
+import com.engcamera.data.WatermarkTemplates
 import com.engcamera.watermark.WatermarkRenderer
 import java.io.File
 import java.text.SimpleDateFormat
@@ -42,11 +45,78 @@ import kotlinx.coroutines.withContext
  * - 原生模板：文字层经 BitmapOverlay.getBitmap(时间戳) 逐秒重渲——水印时间随录像实际
  *   时间流动（快照开始时刻 + 帧时间）；液态玻璃模板另挂 GlassFrameEffect 在 GPU 上
  *   逐帧折射采样视频画面（方案 B，用户拍板 2026-10-16），drawOnCanvas 跳过 CPU 玻璃卡。
+ * - **手动编辑过的时间在视频里照样流动**（v0.6.50，用户需求 2026-11-29）：编辑器里
+ *   手动填时间是为了让照片定格，但视频是连续画面，定格的时间看着像坏了。这里把
+ *   手动值解析成时刻当"起点"，按帧时间推进（见 [TimeFlow]）。手动值解析不出时刻
+ *   （自由文本）或只有日期没时分时保持原样，不吞用户内容。
  * - 网页模板：逐秒重渲 WebView 太慢，时间定格在录像开始时刻。
  * - 新管线失败整体降级为旧静态帧路径（一次性整层位图，时间不流动），
- *   降级也失败由调用方保存无水印原片。
+ *   降级也失败由调用方保存无水印原图。
  */
 object VideoWatermarker {
+
+    /**
+     * 手动时间在视频里的"流动起点"（v0.6.50）。
+     *
+     * 用户手动填了时间 → 照片定格（既有语义，不改）；视频里则以该时刻为起点按帧推进：
+     * 第 0 帧显示用户填的时刻，之后每过 1 秒 +1 秒。
+     *
+     * 只有"含时分"的手动值才流动——纯日期（如「2026-11-24」）补 00:00 起走会让
+     * 用户看到一个凭空冒出来的时分，反而更奇怪；解析不出的自由文本同理保持原样。
+     */
+    private class TimeFlow(private val anchorMs: Long) {
+
+        /** 该帧显示的时刻（用户填的起点 + 已播时长） */
+        fun timeAt(elapsedMs: Long): Long = anchorMs + elapsedMs
+
+        /**
+         * 该帧要用的 (state, dynamic)：
+         * 把 DATETIME 字段的手动值清空（否则渲染层会用字段值覆盖掉流动时间），
+         * 并把 dynamic.time 换成流动时刻。
+         */
+        fun frame(
+            state: WatermarkState,
+            dynamic: DynamicValues,
+            elapsedMs: Long,
+        ): Pair<WatermarkState, DynamicValues> {
+            val fields = state.fields.map {
+                if (it.type == FieldType.DATETIME) it.copy(value = "") else it
+            }
+            return state.copy(fields = fields) to
+                dynamic.copy(time = FMT.format(Date(timeAt(elapsedMs))))
+        }
+
+        companion object {
+            private val FMT = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
+
+            /**
+             * 没有可流动的手动时间返回 null（保持原有"用实时钟"行为）。
+             *
+             * 网页模板直接返回 null：它的每一秒都要求 WebView 重渲（缓存键含时间文本，
+             * 见 WebTemplateRenderer.cacheKey），而渲染是主线程 + 阻塞等待，逐秒重渲
+             * 会把整段合成拖成幻灯片。网页模板在视频里本来就定格（见类注释）。
+             */
+            fun of(state: WatermarkState): TimeFlow? {
+                val tpl = WatermarkTemplates.find(state.templateId)
+                if (tpl?.backend == TemplateBackend.WEB && tpl.html != null) return null
+                val f = state.fields.firstOrNull { it.type == FieldType.DATETIME } ?: return null
+                return TimeFlow(TimeFormat.videoFlowAnchor(f.value) ?: return null)
+            }
+        }
+    }
+
+    /**
+     * 预览侧入口（v0.6.50）：录像中让手动时间也流动，与烧录走**同一个** [TimeFlow]，
+     * 保证所见即所得。不在录像时原样返回（照片语义仍是"手动值定格"）。
+     *
+     * @param elapsedMs 已录时长（预览取 ui.recordingSeconds×1000，烧录取帧时间戳）
+     */
+    fun previewFrame(
+        state: WatermarkState,
+        dynamic: DynamicValues,
+        elapsedMs: Long,
+    ): Pair<WatermarkState, DynamicValues> =
+        TimeFlow.of(state)?.frame(state, dynamic, elapsedMs) ?: (state to dynamic)
 
     /** 返回烧好水印的临时文件；失败抛异常 */
     suspend fun burn(
@@ -86,16 +156,28 @@ object VideoWatermarker {
                 rotBase
             }
 
+        // 手动时间在视频里照样流动（v0.6.50，用户需求 2026-11-29）：null = 无手动值，走原有实时钟
+        val flow = TimeFlow.of(state)
+        // 两条时间轴：roll 时间线（重力/旋转）用真实录制时刻；水印显示的时间可能是手动起点
+        fun rollTimeOf(elapsedMs: Long): Long =
+            if (startEpochMs > 0) startEpochMs + elapsedMs else System.currentTimeMillis()
+        fun frameAt(elapsedMs: Long): Pair<WatermarkState, DynamicValues> {
+            val st = stateAt(rollTimeOf(elapsedMs))
+            return flow?.frame(st, dynamic, elapsedMs) ?: (st to dynamic)
+        }
+
         // 玻璃卡几何随时间线重算（按秒缓存；块尺寸/锚点/角度都随 roll 变）
         val geoCache = HashMap<Long, WatermarkRenderer.GlassGeometry?>()
         fun geometryAt(presentationTimeUs: Long): WatermarkRenderer.GlassGeometry? {
-            val atMs = if (startEpochMs > 0) startEpochMs + presentationTimeUs / 1000 else 0L
-            val sec = atMs / 1000
+            val elapsedMs = presentationTimeUs / 1000
+            val sec = elapsedMs / 1000
             synchronized(geoCache) {
                 if (!geoCache.containsKey(sec)) {
                     if (geoCache.size > 3) geoCache.clear()
+                    // 玻璃卡宽度依赖时间文字，几何必须与文字层用同一份流动值算
+                    val (st, dyn) = frameAt(elapsedMs)
                     geoCache[sec] = WatermarkRenderer.liquidGlassGeometry(
-                        stateAt(atMs), width, height, dynamic, rotAt(atMs),
+                        st, width, height, dyn, rotAt(rollTimeOf(elapsedMs)),
                     )
                 }
                 return geoCache[sec]
@@ -104,7 +186,7 @@ object VideoWatermarker {
 
         val newResult = runCatching {
             val overlay = TimedWatermarkOverlay(
-                width, height, dynamic, startEpochMs,
+                width, height, dynamic, startEpochMs, flow,
                 stateAt = ::stateAt, rotAt = ::rotAt,
             )
             val glEffects = buildList<androidx.media3.effect.GlEffect> {
@@ -130,6 +212,8 @@ object VideoWatermarker {
         private val frameH: Int,
         private val dynamic: DynamicValues,
         private val startEpochMs: Long,
+        /** 手动时间流动起点（v0.6.50）；null = 无手动值，用实时钟 */
+        private val flow: TimeFlow?,
         private val stateAt: (Long) -> WatermarkState,
         private val rotAt: (Long) -> Float,
     ) : BitmapOverlay() {
@@ -141,13 +225,14 @@ object VideoWatermarker {
         private var cacheSec = Long.MIN_VALUE
 
         override fun getBitmap(presentationTimeUs: Long): Bitmap {
-            val atMs =
-                if (startEpochMs > 0) startEpochMs + presentationTimeUs / 1000
-                else System.currentTimeMillis()
-            val sec = atMs / 1000
+            val elapsedMs = presentationTimeUs / 1000
+            // 缓存按"显示出来的那一秒"分桶：手动时间有起点偏移，不能直接用 presentationTime
+            val shownMs = flow?.timeAt(elapsedMs)
+                ?: if (startEpochMs > 0) startEpochMs + elapsedMs else System.currentTimeMillis()
+            val sec = shownMs / 1000
             synchronized(this) {
                 if (sec != cacheSec) {
-                    render(atMs)
+                    render(elapsedMs, shownMs)
                     cacheSec = sec
                 }
                 return bitmap
@@ -162,12 +247,16 @@ object VideoWatermarker {
             super.release()
         }
 
-        private fun render(atMs: Long) {
+        private fun render(elapsedMs: Long, shownMs: Long) {
             canvas.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR)
-            val d = dynamic.copy(time = fmt.format(Date(atMs)))
+            // 重力/旋转时间线用真实录制时刻；水印显示时间用手动起点 + 已播时长（flow 非空时）
+            val atMs = if (startEpochMs > 0) startEpochMs + elapsedMs else System.currentTimeMillis()
+            val st = stateAt(atMs)
+            val (stForDraw, dynForDraw) = flow?.frame(st, dynamic, elapsedMs)
+                ?: (st to dynamic.copy(time = fmt.format(Date(shownMs))))
             WatermarkRenderer.drawOnCanvas(
                 canvas, frameW, frameH,
-                stateAt(atMs), d, rotAt(atMs), 0,
+                stForDraw, dynForDraw, rotAt(atMs), 0,
                 gravityAnchor = true, // 视频显示系（开录时刻）=重力系，锚点经时间线旋回
                 skipGlassCard = true, // 玻璃由 GlassFrameEffect 在 GPU 上处理
             )
@@ -180,7 +269,8 @@ object VideoWatermarker {
      * 与录像路径的差别（都是为了「不掉画质」）：
      * - 码率对齐源片（[readBitrate]）——media3 默认按分辨率自选码率，可能低于源片；
      * - 音轨直接拷贝（`setTransmuxAudio(true)`），不重编码；
-     * - 水印时间从 [startEpochMs]（合成时刻）起流动，与照片导入「盖当前时间」一致。
+     * - 水印时间从 [startEpochMs]（合成时刻）起流动，与照片导入「盖当前时间」一致；
+     *   若编辑器里手动填过时间（含时分），改以该时刻为起点按帧推进（v0.6.50）。
      *
      * 视频本身没有重力参照系，水印与照片导入同构：锚点按图片系直接落位、
      * frameRotationDeg=0（media3 已把帧按 rotation 元数据转正后再交给效果层）。
@@ -204,16 +294,20 @@ object VideoWatermarker {
             context.cacheDir,
             "import_wm_${System.currentTimeMillis()}.mp4",
         )
+        // 手动时间照样流动（v0.6.50）：null = 无手动值，走原有"实时钟"路径
+        val flow = TimeFlow.of(state)
         val newResult = runCatching {
             val overlay = TimedWatermarkOverlay(
-                width, height, dynamic, startEpochMs,
+                width, height, dynamic, startEpochMs, flow,
                 stateAt = { state }, // 导入视频无重力时间线，水印状态全程恒定
                 rotAt = { state.rotationDeg },
             )
             val glEffects = buildList<androidx.media3.effect.GlEffect> {
-                // 液态玻璃：静态几何（整段不变），与录像路径同一套 GPU 折射
+                // 液态玻璃：静态几何（整段不变），与录像路径同一套 GPU 折射。
+                // 手动时间流动时首帧几何就按起点时刻算，与文字层一致
+                val (geoState, geoDynamic) = flow?.frame(state, dynamic, 0L) ?: (state to dynamic)
                 val geo = WatermarkRenderer.liquidGlassGeometry(
-                    state, width, height, dynamic, state.rotationDeg,
+                    geoState, width, height, geoDynamic, state.rotationDeg,
                 )
                 if (geo != null) add(GlassFrameEffect { geo })
                 add(OverlayEffect(listOf(overlay)))

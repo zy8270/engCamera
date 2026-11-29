@@ -249,6 +249,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
 
     fun pauseCameraForAnnotation() {
         cameraPaused = true
+        // 记住挂起前的倍率（v0.6.50）：unbind→rebind 是新相机会话，倍率必然回 1.0×。
+        // 确认标注/添加水印/拼图预览只是"临时不用相机"，回来必须还是原来那一档。
+        zoomBeforePause = _ui.value.zoomRatio
         engine?.unbind()
     }
 
@@ -256,8 +259,18 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
      *  setFlashMode 会按 flashIndex 重新点亮常亮闪光灯 */
     fun resumeCameraForShooting() {
         cameraPaused = false
+        // 恢复挂起前的倍率（v0.6.50）：走与"进页恢复"同一条 pending 通道，
+        // 等 zoomState 真回流后再下发（此时范围还是初始 1×，直接设会被夹掉）
+        zoomBeforePause?.let {
+            pendingZoomTarget = it
+            pendingStartupZoom = true
+        }
+        zoomBeforePause = null
         rebindForce?.invoke()
     }
+
+    /** 临时挂起相机前的倍率（确认标注/添加水印/拼图预览进出用） */
+    private var zoomBeforePause: Float? = null
 
     private val analyzer = BarcodeAnalyzer { content -> onBarcode(content) }
     fun barcodeAnalyzer(): BarcodeAnalyzer = analyzer
@@ -417,11 +430,26 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         // provider 尚未 init、getSupportedPhotoQualities() 返回空表的窗口
         qualityChosenSinceAttach = false
         pendingQualityRestore = true
-        // 启动倍率（用户需求 2026-11-09）：仅本次 app 启动后的第一次进相机页应用。
-        // 绑定常早于布局测量，随后的一次重绑会重置倍率，所以 pending 保持到用户
-        // 手动变焦或离开相机页（离开后再回来属于"返回"，不该再重置用户倍率）
-        if (!startupZoomConsumed) pendingStartupZoom = true
+        // 倍率（用户需求 2026-11-09；v0.6.50 修「从相册/编辑器返回变回 1.0×」）：
+        // 离开相机页时引擎被 release，回来是**新引擎、新相机会话**，倍率必然回到 1.0×，
+        // 所以每次进页都得重新下发。旧实现用 startupZoomConsumed 把恢复限制在「本进程
+        // 第一次进页」，返回后既不恢复设置倍率、也不恢复离开前的倍率，就停在 1.0×
+        // （用户实测 2026-11-29）。
+        // 目标值分两种：冷启动按设置（恢复上次倍率 / 默认倍率）；从相册/编辑器返回
+        // 沿用离开前的倍率——返回不是"启动"，拿默认值覆盖用户手动设的 2.0× 同样像坏了。
+        // 返回分支此刻 _ui.zoomRatio 还是离开前的值（新引擎的收集器在 onEngineBound
+        // 才挂上，之后才会把它刷成 1.0×），所以必须在这里快照；
+        // 冷启动给 null = 等 DataStore 首读完成后再算（否则读到还没加载的默认 1.0）
+        pendingZoomTarget = if (everAttached) _ui.value.zoomRatio else null
+        everAttached = true
+        pendingStartupZoom = true
     }
+
+    /** 本次进程是否已进过相机页：区分「冷启动」与「从相册/编辑器返回」 */
+    private var everAttached = false
+
+    /** 绑定后要下发的倍率（返回=离开前倍率；null=冷启动，按设置值算） */
+    private var pendingZoomTarget: Float? = null
 
     /** 本次 attach 后用户是否已手动改过画质（挡住迟到的 DataStore 恢复覆盖用户操作） */
     private var qualityChosenSinceAttach = false
@@ -495,7 +523,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         // 记住退出前的倍率，供「恢复上次倍率」下次启动使用
         container.repository.rememberLastZoom(_ui.value.zoomRatio)
         pendingStartupZoom = false
-        startupZoomConsumed = true
         // 画质恢复协程随引擎一起收掉（它持有旧引擎引用，留着只会在下一轮空转）
         qualityRestoreJob?.cancel()
         qualityRestoreJob = null
@@ -508,9 +535,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
 
     /** 待应用的启动倍率（attachEngine 置真，用户手动变焦/离开相机页清掉） */
     private var pendingStartupZoom = false
-
-    /** 本次进程内启动倍率是否已用掉（从编辑器/相册返回相机页不再重置） */
-    private var startupZoomConsumed = false
 
     /** 画质恢复协程（同一时刻只允许一条，避免每次重绑都新起一条） */
     private var qualityRestoreJob: Job? = null
@@ -576,10 +600,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         applyStartupZoom(e)
     }
 
-    /** 应用启动倍率（用户需求 2026-11-09）：等 DataStore 首读完成（否则默认值还没
-     *  加载，会把 1.0 当作用户设置）+ 等 zoomState 真回流（bind 完成前范围是初始
-     *  1×，此时 setZoomRatio 会被夹到 1×），再下发。用户一旦手动变焦即停用，
-     *  之后的重绑（切镜头/换画质/从编辑器返回）不再重置当前倍率。 */
+    /** 应用待下发的倍率（用户需求 2026-11-09；目标值由 [attachEngine] 定，见 pendingZoomTarget）。
+     *
+     *  等 DataStore 首读完成（否则默认值还没加载，会把 1.0 当作用户设置）+ 等 zoomState
+     *  真回流（bind 完成前范围是初始 1×，此时 setZoomRatio 会被夹到 1×），再下发。
+     *  用户一旦手动变焦即停用，之后的重绑（切镜头/换画质）不再覆盖当前倍率。 */
     private fun applyStartupZoom(e: CameraEngine) {
         if (!pendingStartupZoom) return
         viewModelScope.launch {
@@ -588,7 +613,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                 delay(100)
                 waited++
             }
-            val target = startupZoom()
+            val target = pendingZoomTarget ?: startupZoom()
             if (target == 1f) return@launch
             waited = 0
             while (!e.zoomReady.value && waited < 30) {

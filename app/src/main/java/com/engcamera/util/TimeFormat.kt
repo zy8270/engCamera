@@ -29,6 +29,9 @@ object TimeFormat {
     /** 马克·工程白默认格式：点分日期 + 时分（与参考图一致） */
     const val DOT_DATE = "yyyy.MM.dd HH:mm"
 
+    /** 只有日期 + 星期、不含时分（v0.6.50，用户需求 2026-11-29：「2026-11-24 星期二」这种写法） */
+    const val DATE_WEEKDAY = "yyyy-MM-dd EEEE"
+
     /** 固定版式模板（时间被拆成多个部件分别绘制，自定义格式无效） */
     val FIXED_LAYOUTS = setOf(
         "TODAY_CLOCK",      // 今日·打卡
@@ -52,6 +55,7 @@ object TimeFormat {
         "yyyy-MM-dd HH:mm:ss",
         "yyyy-MM-dd HH:mm",
         WEEKDAY,
+        DATE_WEEKDAY,
         "yyyy-MM-dd",
         DOT_DATE,
         "HH:mm:ss",
@@ -99,20 +103,40 @@ object TimeFormat {
         if (raw.isBlank()) return raw
         val target = pattern.ifBlank { DEFAULT }
         val parsed = parse(raw) ?: return raw
-        // 源文本只有时间（如「14:30」）而目标要日期时，SimpleDateFormat 会补成 1970-01-01——
-        // 补今天的日期更符合直觉（用户切到「yyyy-MM-dd HH:mm」看到 1970 会以为坏了）
-        val date = if (parsed.hasDate) {
-            parsed.date
-        } else {
-            Calendar.getInstance(Locale.CHINA).apply {
-                time = parsed.date
-                val now = Calendar.getInstance(Locale.CHINA)
-                set(Calendar.YEAR, now.get(Calendar.YEAR))
-                set(Calendar.MONTH, now.get(Calendar.MONTH))
-                set(Calendar.DAY_OF_MONTH, now.get(Calendar.DAY_OF_MONTH))
-            }.time
-        }
-        return runCatching { format(target, date) }.getOrDefault(raw)
+        return runCatching { format(target, resolveDate(parsed)) }.getOrDefault(raw)
+    }
+
+    /** 解析出的时间 + 原文含哪些令牌（v0.6.50：视频烧录要把手动值当"流动起点"用） */
+    class ParsedTime(val date: Date, val hasDate: Boolean, val hasTime: Boolean)
+
+    /**
+     * 手动时间在视频里的流动起点（epoch ms，v0.6.50，用户需求 2026-11-29）。
+     *
+     * 编辑器里手动填时间是为了让**照片**定格（既有语义，不改）；视频是连续画面，
+     * 定格的时间看着像坏了，所以视频烧录改以该时刻为起点、按帧推进。
+     *
+     * 返回 null 表示"不该流动"，保持原样定格：
+     * - 空值（本来就跟实时钟走）
+     * - 解析不出时刻的自由文本（不吞用户输入）
+     * - 只有日期没时分（如「2026-11-24」）：补 00:00 起走会凭空冒出一个时分，反而更怪
+     */
+    fun videoFlowAnchor(raw: String): Long? {
+        if (raw.isBlank()) return null
+        val parsed = parse(raw) ?: return null
+        if (!parsed.hasTime) return null
+        return resolveDate(parsed).time
+    }
+
+    /** 解析结果 → 完整时刻：纯时间（如「14:30」）补今天日期，否则 SimpleDateFormat 会补成 1970 */
+    private fun resolveDate(parsed: ParsedTime): Date {
+        if (parsed.hasDate) return parsed.date
+        return Calendar.getInstance(Locale.CHINA).apply {
+            time = parsed.date
+            val now = Calendar.getInstance(Locale.CHINA)
+            set(Calendar.YEAR, now.get(Calendar.YEAR))
+            set(Calendar.MONTH, now.get(Calendar.MONTH))
+            set(Calendar.DAY_OF_MONTH, now.get(Calendar.DAY_OF_MONTH))
+        }.time
     }
 
     /** 星期文案：与打卡模板星期行同源（中文"星期五" / 英文"Friday"） */
@@ -125,25 +149,31 @@ object TimeFormat {
         "", "星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六",
     )
 
-    private fun parse(raw: String): Parsed? {
+    private fun parse(raw: String): ParsedTime? {
         val text = stripWeekday(raw.trim())
         if (text.isEmpty()) return null
         for (p in SOURCE_PATTERNS) {
+            val pp = java.text.ParsePosition(0)
             val d = runCatching {
                 val fmt = SimpleDateFormat(p, Locale.CHINA).apply { isLenient = false }
-                fmt.parse(text)
+                fmt.parse(text, pp)
             }.getOrNull() ?: continue
-            // 模式里有没有日期令牌决定解析结果是否可信（纯时间模式解析出的日期恒 1970-01-01）
-            return Parsed(d, hasDateToken(p))
+            // **必须吃完整串**：SimpleDateFormat 不要求消费全部文本，`yyyy-MM-dd HH:mm:ss`
+            // 会把「2026-11-24」解析成功并补成 00:00:00——那样纯日期就被误判成"含时分"，
+            // 视频里会凭空冒出一个 00:00:00 起走的时钟（v0.6.50）
+            if (pp.index != text.length) continue
+            return ParsedTime(d, hasDateToken(p), hasTimeToken(p))
         }
         return null
     }
 
-    private class Parsed(val date: Date, val hasDate: Boolean)
-
     /** 格式串是否含日期令牌（y/M/d）；HH:mm 这类纯时间格式返回 false */
     private fun hasDateToken(pattern: String): Boolean =
         pattern.any { it == 'y' || it == 'M' || it == 'd' }
+
+    /** 格式串是否含时分秒令牌（H/h/m/s）；yyyy-MM-dd 这类纯日期格式返回 false */
+    private fun hasTimeToken(pattern: String): Boolean =
+        pattern.any { it == 'H' || it == 'h' || it == 'm' || it == 's' }
 
     /**
      * 去掉文本里的星期片段（用户需求 2026-11-18）：带 EEEE 的格式（如马克·工程默认

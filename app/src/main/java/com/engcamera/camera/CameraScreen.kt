@@ -754,12 +754,22 @@ fun CameraScreen(
                         },
                     )
                 } else {
+                    // 录像中手动时间也要流动（v0.6.50，用户需求 2026-11-29）：与烧录共用
+                    // VideoWatermarker 的同一个 TimeFlow——预览第 N 秒显示的就是成片第 N 秒
+                    // 的时间。不在录像时原样返回，照片语义仍是"手动值定格"（既有行为不变）
+                    val (previewState, previewDynamic) = if (ui.recording) {
+                        com.engcamera.util.VideoWatermarker.previewFrame(
+                            effective, dynamic, ui.recordingSeconds * 1000L,
+                        )
+                    } else {
+                        effective to dynamic
+                    }
                     PreviewArea(
                         modifier = Modifier.fillMaxWidth(),
                         previewView = previewView,
                         vm = vm,
-                        effective = effective,
-                        dynamic = dynamic,
+                        effective = previewState,
+                        dynamic = previewDynamic,
                         ui = ui,
                         rot = rot,
                         onOpenEditor = {
