@@ -57,6 +57,26 @@ class CameraEngine(
     private val lifecycleOwner: LifecycleOwner,
 ) {
 
+    init {
+        // 回到前台就开一个倍率校正窗口（v0.6.51）：切桌面/切别的 app 走 CameraX 的
+        // bindToLifecycle 自动停启，`camera` 句柄不变、observeZoom 不会重挂，
+        // 所以只能在这里重新开窗。
+        lifecycleOwner.lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
+                openZoomRestoreWindow()
+                // 会话恢复是异步的：前几拍 zoomState 可能还是旧会话残留值，
+                // 所以隔 150ms 拍一次、最多 10 拍（1.5s），期间持续校正
+                val handler = android.os.Handler(android.os.Looper.getMainLooper())
+                for (i in 1..10) {
+                    handler.postDelayed({
+                        val zs = camera?.cameraInfo?.zoomState?.value ?: return@postDelayed
+                        applyDesiredZoom(zs)
+                    }, 150L * i)
+                }
+            }
+        })
+    }
+
     /** 后置镜头（焦段切换用） */
     data class BackLens(val cameraId: String, val label: String)
 
@@ -265,11 +285,64 @@ class CameraEngine(
     private val _zoomReady = MutableStateFlow(false)
     val zoomReady: StateFlow<Boolean> = _zoomReady.asStateFlow()
 
-    /** 设置电子变焦倍数（自动夹取到当前镜头支持范围） */
+    /**
+     * 用户**期望**的倍率（v0.6.51，用户反馈 2026-11-30）。
+     *
+     * 切桌面 / 切别的 app 走的是 CameraX 的 `bindToLifecycle` 自动停启——`ON_STOP` 关相机、
+     * `ON_START` 重开，**新相机会话的倍率必然回到 1.0×**。这条路径不经过 ViewModel 的
+     * `attachEngine`/`detachEngine`（引擎没被 release），也不触发 `onEngineBound`，
+     * 所以那里挂的恢复逻辑根本不会被调用（上一轮只修了"导航返回"那条）。
+     * 这里由引擎自己记住期望值，会话重建后补回去，与谁触发的重建无关。
+     */
+    @Volatile
+    private var desiredZoom: Float? = null
+
+    /** 设置电子变焦倍数（自动夹取到当前镜头支持范围）；同时记为用户期望值 */
     fun setZoomRatio(ratio: Float) {
         val cam = camera ?: return
         val zs = cam.cameraInfo.zoomState.value ?: return
-        cam.cameraControl.setZoomRatio(ratio.coerceIn(zs.minZoomRatio, zs.maxZoomRatio))
+        val clamped = ratio.coerceIn(zs.minZoomRatio, zs.maxZoomRatio)
+        desiredZoom = clamped
+        cam.cameraControl.setZoomRatio(clamped)
+    }
+
+    /**
+     * 登记用户期望的倍率但不下发（会话还没就绪、或目标就是默认 1× 时用）。
+     *
+     * 与 [setZoomRatio] 的区别：后者要求 camera 已绑定才生效，绑定前调会被静默忽略；
+     * 这里只写期望值，等 `zoomState` 回流时由 [applyDesiredZoom] 补。
+     * 登记 1× 也有意义——用户手动回到 1× 后切后台再回来，不该被补成旧的非 1× 值。
+     */
+    fun rememberDesiredZoom(ratio: Float) {
+        desiredZoom = ratio
+    }
+
+    /**
+     * 会话重建后把期望倍率补回去（v0.6.51）。
+     *
+     * **时间窗内持续校正**（[zoomRestoreUntilMs]），不是"补一次就收工"：
+     * 回到前台时 `camera` 可能还是旧会话的残留句柄、`zoomState` 也还是旧值（恰好等于
+     * 期望值），一次性判断会误以为"已对上"从而放弃；等 CameraX 真正重开会话把倍率
+     * 刷成 1.0× 时窗口已关，bug 照旧。窗口内只要发现实际值与期望值不符就补。
+     *
+     * 不会和用户捏合打架：捏合走 [setZoomRatio]，它同时把 [desiredZoom] 更新成新值，
+     * 所以手势一开始，"期望值"就等于"实际值"，这里立刻不再插手。
+     */
+    private fun applyDesiredZoom(zs: ZoomState) {
+        if (android.os.SystemClock.elapsedRealtime() > zoomRestoreUntilMs) return
+        val want = desiredZoom ?: return
+        val clamped = want.coerceIn(zs.minZoomRatio, zs.maxZoomRatio)
+        if (abs(zs.zoomRatio - clamped) < 0.01f) return
+        camera?.cameraControl?.setZoomRatio(clamped)
+    }
+
+    /** 倍率校正窗口的截止时刻（elapsedRealtime ms）；0 = 不在窗口内 */
+    @Volatile
+    private var zoomRestoreUntilMs = 0L
+
+    /** 开一个校正窗口（[observeZoom] 挂新会话、[onStart] 回前台时调） */
+    private fun openZoomRestoreWindow() {
+        zoomRestoreUntilMs = android.os.SystemClock.elapsedRealtime() + 3000
     }
 
     /** 绑定成功后挂 zoomState 监听（换镜头/重绑时切换到新相机实例，旧监听移除） */
@@ -278,11 +351,14 @@ class CameraEngine(
         if (info == zoomObservedInfo) return
         zoomObservedInfo?.let { old -> zoomObserver?.let { old.zoomState.removeObserver(it) } }
         _zoomReady.value = false
+        // 新会话：开一个校正窗口（切镜头/换画质/导航返回都会走到这里）
+        openZoomRestoreWindow()
         val obs = Observer { zs: ZoomState ->
             _zoomRatio.value = zs.zoomRatio
             _zoomMin.value = zs.minZoomRatio
             _zoomMax.value = zs.maxZoomRatio
             _zoomReady.value = true
+            applyDesiredZoom(zs)
         }
         zoomObserver = obs
         zoomObservedInfo = info

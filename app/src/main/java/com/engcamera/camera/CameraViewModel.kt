@@ -614,7 +614,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                 waited++
             }
             val target = pendingZoomTarget ?: startupZoom()
-            if (target == 1f) return@launch
             waited = 0
             while (!e.zoomReady.value && waited < 30) {
                 delay(100)
@@ -623,6 +622,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             // 设备本身不支持变焦（min=max=1）时无需下发
             if (!pendingStartupZoom) return@launch
             if (e.zoomMax.value <= 1f && e.zoomMin.value >= 1f) return@launch
+            // 1× 也要登记（v0.6.51）：用户手动回到 1× 后切后台再回来，不该被引擎补成旧值
+            e.rememberDesiredZoom(target)
+            if (target == 1f) return@launch
             e.setZoomRatio(target)
         }
     }
