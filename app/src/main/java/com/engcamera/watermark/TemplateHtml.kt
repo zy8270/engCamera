@@ -179,6 +179,7 @@ object TemplateHtml {
                 FieldType.WEATHER -> "天气"
                 FieldType.COUNT -> "计数"
                 FieldType.VERIFY -> "验证文字"
+                FieldType.SUBTITLE -> "副标题"
                 else -> "备注"
             }
             var deletable = type == FieldType.NOTE || type == FieldType.CUSTOM

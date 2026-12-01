@@ -192,14 +192,16 @@ class WatermarkRepository(private val context: Context) {
                         migrateTimeFormat(
                             migrateSoftShadowDefaults(
                                 ensureVerifyField(
-                                    ensureCountField(
-                                        ensureWeatherField(
-                                            migrateWidth(
-                                                migrateWebScale(
-                                                    migrateWebOpacity(
-                                                        migrateShadowAlpha(
-                                                            migrateLiquidGlass(
-                                                                migrateAddressOrder(migrateFieldOrder(migrateTitleBg(migrateAccentTitle(migrateDefaultTitle(it))))),
+                                    ensureSubtitleField(
+                                        ensureCountField(
+                                            ensureWeatherField(
+                                                migrateWidth(
+                                                    migrateWebScale(
+                                                        migrateWebOpacity(
+                                                            migrateShadowAlpha(
+                                                                migrateLiquidGlass(
+                                                                    migrateAddressOrder(migrateFieldOrder(migrateTitleBg(migrateAccentTitle(migrateDefaultTitle(it))))),
+                                                                ),
                                                             ),
                                                         ),
                                                     ),
@@ -290,11 +292,13 @@ class WatermarkRepository(private val context: Context) {
                                     migrateTimeFormat(
                                         migrateSoftShadowDefaults(
                                             ensureVerifyField(
-                                                migrateFieldOrder(
-                                                    migrateWebScale(
-                                                        migrateWebOpacity(
-                                                            migrateShadowAlpha(
-                                                                migrateLiquidGlass(migrateAddressOrder(migrateTitleBg(migrateAccentTitle(migrateDefaultTitle(p.state))))),
+                                                ensureSubtitleField(
+                                                    migrateFieldOrder(
+                                                        migrateWebScale(
+                                                            migrateWebOpacity(
+                                                                migrateShadowAlpha(
+                                                                    migrateLiquidGlass(migrateAddressOrder(migrateTitleBg(migrateAccentTitle(migrateDefaultTitle(p.state))))),
+                                                                ),
                                                             ),
                                                         ),
                                                     ),
@@ -423,6 +427,25 @@ class WatermarkRepository(private val context: Context) {
         if (s.fields.any { it.type == FieldType.VERIFY }) return s
         return s.copy(
             fields = s.fields + WatermarkField("f_verify", FieldType.VERIFY, "验证文字", ""),
+        )
+    }
+
+    /**
+     * 存量数据补齐巡逻副标题字段（v0.6.51，用户需求 2026-12-01）。
+     *
+     * 巡逻模板黄块标题原本写死在渲染器里，升级后改走 SUBTITLE 字段。缺字段时渲染器回落
+     * 默认文案「执勤巡逻」不会变样，但用户在编辑器里看不到这个字段、也就改不了，
+     * 所以必须补上，且插在最前（黄块在版面最上方，编辑器列表顺序与画面顺序一致）。
+     */
+    private fun ensureSubtitleField(s: WatermarkState): WatermarkState {
+        if (s.style.layout != "PATROL") return s
+        if (s.fields.any { it.type == FieldType.SUBTITLE }) return s
+        return s.copy(
+            fields = listOf(
+                // deletable=false 显式写：WatermarkField 默认 true（一次性 deletable 迁移已跑过的
+                // 老用户不会再被改写，不写就出现可删除的副标题）
+                WatermarkField("f_subtitle", FieldType.SUBTITLE, "副标题", "", deletable = false),
+            ) + s.fields,
         )
     }
 

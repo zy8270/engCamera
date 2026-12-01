@@ -1319,6 +1319,8 @@ private fun FieldRow(
                             FieldType.WEATHER -> I18n.t("自动获取天气（可手动填写）")
                             // 盾牌验证行（v0.6.42）：留空即用默认文案，别显示「未填写」
                             FieldType.VERIFY -> I18n.t("默认：已验证照片真实性")
+                            // 巡逻副标题（v0.6.51）：同上，留空=「执勤巡逻」
+                            FieldType.SUBTITLE -> I18n.t("默认：执勤巡逻")
                             else -> I18n.t("未填写")
                         }
                     },
@@ -1616,6 +1618,8 @@ private fun EditFieldDialog(
     val isDateTime = field.type == FieldType.DATETIME
     val isWeather = field.type == FieldType.WEATHER
     val isVerify = field.type == FieldType.VERIFY
+    // 巡逻副标题（v0.6.51）：留空 = 默认文案，所以「重置」也要出现（清空即回默认）
+    val isSubtitle = field.type == FieldType.SUBTITLE
 
     // 打开对话框即聚焦"内容"输入框并调起输入法（用户拍板 2026-10-13）：
     // requestFocus 之外必须把对话框窗口 softInputMode 设为 ALWAYS_VISIBLE，否则部分系统不弹键盘
@@ -1734,6 +1738,7 @@ private fun EditFieldDialog(
                                 isLocation -> I18n.t("位置（留空 = 拍照时自动定位）")
                                 isWeather -> I18n.t("天气（留空 = 拍照时自动获取）")
                                 isVerify -> I18n.t("验证文字（留空 = 已验证照片真实性）")
+                                isSubtitle -> I18n.t("副标题（留空 = 执勤巡逻）")
                                 else -> I18n.t("内容")
                             },
                         )
@@ -1939,8 +1944,9 @@ private fun EditFieldDialog(
             // 文字间距不等），顺序固定：重置 → 取消 → 确定 → 确定并保存
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 // 时间/位置/天气：清空手动值恢复自动获取；计数：重置为 1。
-                // 盾牌验证行（v0.6.42）：清空 = 回默认文案「已验证照片真实性」
-                if (isDateTime || isLocation || isWeather || isVerify) {
+                // 盾牌验证行（v0.6.42）：清空 = 回默认文案「已验证照片真实性」；
+                // 巡逻副标题（v0.6.51）：清空 = 回默认文案「执勤巡逻」
+                if (isDateTime || isLocation || isWeather || isVerify || isSubtitle) {
                     DialogActionText(I18n.t("重置")) { onResetField(label, "", isTitle) }
                 } else if (isCount) {
                     DialogActionText(I18n.t("重置")) { onResetField(label, "1", isTitle) }

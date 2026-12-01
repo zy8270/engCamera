@@ -348,7 +348,9 @@ object TemplatePresets {
                 )
             },
             fields = listOf(
-                // 黄块里"执勤巡逻"是固定文案（用户需求 2026-11-06，不许改）；
+                // 黄块标题（v0.6.51，用户需求 2026-12-01）：原「执勤巡逻」写死在渲染器里，
+                // 现改为不可删除的副标题字段，留空回落默认文案「执勤巡逻」
+                TemplateFieldDef(FieldType.SUBTITLE, "副标题"),
                 // 右侧"工作记录"才是标题字段（走工程名称，值空时显示标签）
                 TemplateFieldDef(FieldType.PROJECT_NAME, "工作记录", isTitle = true),
                 TemplateFieldDef(FieldType.DATETIME, "时间"),

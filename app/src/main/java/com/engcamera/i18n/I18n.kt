@@ -425,6 +425,10 @@ private val EN_DICT: Map<String, String> = mapOf(
     "验证文字" to "Verification text",
     "默认：已验证照片真实性" to "Default: Photo authenticity verified",
     "验证文字（留空 = 已验证照片真实性）" to "Verification text (empty = Photo authenticity verified)",
+    // —— v0.6.51 巡逻副标题字段（黄块标题可编辑；默认文案「执勤巡逻」不翻译）——
+    "副标题" to "Subtitle",
+    "默认：执勤巡逻" to "Default: Patrol Duty",
+    "副标题（留空 = 执勤巡逻）" to "Subtitle (empty = 执勤巡逻)",
     "请输入施工单位" to "Enter contractor",
     "星期日" to "Sunday",
     "星期一" to "Monday",

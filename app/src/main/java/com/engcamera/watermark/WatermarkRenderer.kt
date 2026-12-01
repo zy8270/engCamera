@@ -33,6 +33,10 @@ import kotlin.math.roundToInt
 /** 水印边界安全边距比例（画面宽度的约 1.5%，至少 4px） */
 private const val EDGE_MARGIN_RATIO = 0.015f
 
+/** 巡逻模板黄块标题的默认文案（v0.6.51：改成可编辑的副标题字段后，留空回落这一句）。
+ *  升级前写死在渲染器里，英文界面同样是这四个字（用户拍板，不随语言切换）。 */
+private const val DEFAULT_PATROL_TITLE = "执勤巡逻"
+
 /**
  * 水印渲染引擎：预览浮层与成片烧录共用同一套布局规则，
  * 字号、宽度均按画面宽度比例计算（对应计划书 5.2）。
@@ -46,10 +50,10 @@ object WatermarkRenderer {
      *  measureText 却按 Regular 度量——动态拉伸全乱（实测渲染比度量宽 22%） */
     @Volatile private var patrolTimeFont: Typeface? = null
 
-    /** 巡逻固定标题「执勤巡逻」专用 Noto Sans SC Bold 700 子集（v269，仅四字 2.5KB）：
-     *  DEFAULT_BOLD 对 CJK 无真 Bold 字重（多数 ROM 回退细体）。v272 起白字与阴影
-     *  同用这一个字重（同字重纯放大才有均匀硬边环，Black900/fakeBold 均被推翻）。
-     *  子集出自 Windows 自带 NotoSansSC-VF.ttf 实例化 */
+    /** 巡逻黄块标题的 CJK 粗体（v0.6.51）：标题改成可编辑字段后，原「执勤巡逻」四字子集
+     *  （noto_sc_bold.ttf）装不下用户输入的字，改用右下角角标那份 GB2312 全集粗体。
+     *  两份字体是同源 NotoSansSC-VF 实例化到 wght=700，四字字形轮廓/步进逐点一致——
+     *  默认文案渲染与升级前逐像素相同。 */
     @Volatile private var patrolTitleBoldFont: Typeface? = null
 
     fun ensureFonts(context: android.content.Context) {
@@ -60,10 +64,11 @@ object WatermarkRenderer {
         }
         if (patrolTitleBoldFont == null) {
             patrolTitleBoldFont = runCatching {
-                Typeface.createFromAsset(context.assets, "fonts/noto_sc_bold.ttf")
+                // v0.6.51：改用 GB2312 全集粗体（标题可编辑，四字子集装不下用户输入）
+                Typeface.createFromAsset(context.assets, "fonts/noto_sc_badge.ttf")
             }.getOrNull()
         }
-        // 右下角品牌角标的 CJK 粗体（v0.6.31）：单独一份子集，不动巡逻用的那份
+        // 右下角品牌角标的 CJK 粗体（v0.6.31）：与巡逻标题共用同一份 GB2312 全集字体
         com.engcamera.util.BottomMarks.ensureFonts(context)
     }
 
@@ -1130,9 +1135,10 @@ object WatermarkRenderer {
         state.fields.filter { it.enabled }.forEach { f ->
             when (f.type) {
                 // 天气已追加在日期行（v248），不再进字段卡（否则开关一开出现两份天气）；
-                // 盾牌验证行有自己的绘制位置（v0.6.42），不能混进字段卡
+                // 盾牌验证行有自己的绘制位置（v0.6.42），不能混进字段卡；
+                // 巡逻副标题只属于黄块标题（v0.6.51），也不能混进来
                 FieldType.DATETIME, FieldType.LOCATION, FieldType.PROJECT_NAME,
-                FieldType.WEATHER, FieldType.VERIFY -> Unit
+                FieldType.WEATHER, FieldType.VERIFY, FieldType.SUBTITLE -> Unit
                 FieldType.NOTE -> {
                     val v = displayText(f, dynamic, style)
                     if (v.isNotBlank()) cardRows += cardRowLayout(v, cardPaint)
@@ -1726,9 +1732,13 @@ object WatermarkRenderer {
         val yellow = style.titleBgColor.toInt()
 
         // ---- 文案 ----
-        // 黄块里「执勤巡逻」=固定文案（用户需求 2026-11-06：不许改，不走字段）；
-        // 右侧「工作记录」才是标题字段（PROJECT_NAME，值空显示标签）
-        val titleText = "执勤巡逻"
+        // 黄块标题=副标题字段（v0.6.51，用户需求 2026-12-01）：留空回落默认文案「执勤巡逻」；
+        // 字段关闭只隐藏文字，色块/下划线/箭头带保留（标题块是模板固有设计，与网页模板
+        // data-f 只标文字的约定一致）。右侧「工作记录」是标题字段（PROJECT_NAME）
+        val subtitleField = state.fields.firstOrNull { it.type == FieldType.SUBTITLE }
+        var titleText = subtitleField?.takeIf { it.enabled }
+            ?.let { displayText(it, dynamic, style).ifBlank { DEFAULT_PATROL_TITLE } }
+            ?: ""
         val headText = state.fields.firstOrNull { it.isTitle && it.enabled }
             ?.let { displayText(it, dynamic, style).ifBlank { com.engcamera.i18n.I18n.t(it.label) } }
             ?: state.fields.firstOrNull { it.type == FieldType.PROJECT_NAME && it.enabled }
@@ -1817,10 +1827,33 @@ object WatermarkRenderer {
 
         // 时间宽度（v274 回 v271 几何）：scaleX=目标宽/自然宽 动态解出（黄框左缘→逻右缘），
         // 并把【墨迹左缘】（而非原点，Bahnschrift 数字有左侧留白）对齐黄框左缘
+        // 副标题可自由输入（v0.6.51）：超长时先横向压窄塞进黄块，压到读不清就截断加省略号——
+        // 黄块是固定高度的设计元素，不能靠换行撑高，也不能让文字顶出卡片
+        val maxTitleW = boxR - titleX - bw * 0.010f
+        val naturalTitleW = TextPaint(titlePaint).apply { textScaleX = 1f }.measureText(titleText)
+        if (naturalTitleW > 0f && naturalTitleW * titlePaint.textScaleX > maxTitleW) {
+            // 下限=默认窄体（0.885）的 55%：再窄就糊成一团，不如截断
+            val fit = (maxTitleW / naturalTitleW).coerceAtLeast(titlePaint.textScaleX * 0.55f)
+            titlePaint.textScaleX = fit
+            if (naturalTitleW * fit > maxTitleW) {
+                titleText = android.text.TextUtils.ellipsize(
+                    titleText,
+                    TextPaint(titlePaint),
+                    maxTitleW,
+                    android.text.TextUtils.TruncateAt.END,
+                ).toString()
+            }
+        }
         if (timeText.isNotBlank()) {
             val natural = TextPaint(timePaint).apply { textScaleX = 1f }
             val naturalW = natural.measureText(timeText)
-            val targetW = titleX + titlePaint.measureText(titleText) - boxL
+            // 目标宽=黄块左缘→标题墨迹右缘（v274 几何）；副标题为空时退回黄块宽度，
+            // 时间不会被拉成整条下划线那么宽（v0.6.51）
+            val targetW = if (titleText.isNotBlank()) {
+                titleX + titlePaint.measureText(titleText) - boxL
+            } else {
+                boxR - boxL
+            }
             if (naturalW > 0f && targetW > 0f) {
                 timePaint.textScaleX = (targetW / naturalW).coerceIn(0.5f, 2f)
             }
@@ -1853,7 +1886,9 @@ object WatermarkRenderer {
             0f, 0f, blockW.toFloat(), blockH.toFloat(),
             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style.bodyBgColor.toInt() },
         )
-        // 黄色标题块 + 贯通下划线（同色，参考图两处黄色完全一致）
+        // 黄色标题块 + 贯通下划线（同色，参考图两处黄色完全一致）。
+        // 标题块属模板固有设计（与网页模板 data-f 只标文字同理）：副标题字段关掉只隐藏文字，
+        // 色块/下划线保留，版面骨架不变
         canvas.drawRect(boxL, boxT, boxR, boxB, Paint().apply { color = yellow })
         canvas.drawRect(boxL, ulT, ulR, boxB, Paint().apply { color = yellow })
 
@@ -1880,7 +1915,7 @@ object WatermarkRenderer {
             cx += chevPitch
         }
 
-        // 固定标题「执勤巡逻」：白字+硬边阴影 v5（v279 像素对比闭环定版）。
+        // 黄块标题（v0.6.51 起走 SUBTITLE 字段，留空=默认「执勤巡逻」）：白字+硬边阴影 v5（v279 像素对比闭环定版）。
         // 参考图黑墨外框与白字只差 ~8px、但黑像素是「放大拷贝」的 2.1 倍且填满笔画间隙
         // ——本质=【形态学膨胀】，即描边！v262 方向没错，错在太细（半径 5.8px vs 实测
         // 6px@1667 卡宽）+ ROUND join 柔角。FILL_AND_STROKE（半径=strokeWidth/2）
@@ -1893,6 +1928,7 @@ object WatermarkRenderer {
                 strokeWidth = bw * 0.0072f
                 strokeJoin = Paint.Join.MITER
             }
+            // 超长副标题已在上面（时间宽度计算前）统一压窄，这里直接用同一个 paint 绘制
             canvas.drawText(titleText, titleX, titleBaseline, black)
             canvas.drawText(titleText, titleX, titleBaseline, titlePaint)
         }
