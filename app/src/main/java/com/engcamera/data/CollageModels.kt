@@ -178,6 +178,8 @@ data class CollageSettings(
  * @param uprightWidth/uprightHeight 按 EXIF 转正后的像素尺寸（布局用，不解码像素）
  * @param fromGallery 来自相册选图（v0.6.32，用户需求 2026-11-15）：
  *   **不烧水印**——相册里是什么样，拼图里就是什么样。水印字段仅为占位，不参与渲染
+ * @param mirror 成片水平镜像（v0.6.52，用户需求 2026-12-03）：快门瞬间按当时的
+ *   镜头与「前摄镜像/后摄镜像」开关定格，拼图解码时与取景器同样翻转
  */
 data class CollageItem(
     val id: Long,
@@ -189,6 +191,7 @@ data class CollageItem(
     val uprightWidth: Int,
     val uprightHeight: Int,
     val fromGallery: Boolean = false,
+    val mirror: Boolean = false,
 ) {
     /** 宽高比（宽/高），已按 EXIF 转正 */
     val aspect: Float

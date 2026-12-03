@@ -17,9 +17,21 @@ object EditorBackdrop {
     var frame by mutableStateOf<Bitmap?>(null)
         private set
 
-    fun capture(view: PreviewView) {
+    /**
+     * 截取取景器一帧。`mirrored` = 取景器当前是否被水平翻转（v0.6.52）：
+     * [PreviewView.bitmap] 拿到的是 TextureView 的原始像素，不受 View 的 scaleX 影响，
+     * 所以取景器翻着的时候这里也要补翻一次，编辑器背景才和屏幕所见一致。
+     */
+    fun capture(view: PreviewView, mirrored: Boolean = false) {
         runCatching {
-            val bmp = view.bitmap ?: return
+            val raw = view.bitmap ?: return
+            val bmp = if (mirrored) {
+                val flipped = mirrorBitmap(raw)
+                if (flipped !== raw) raw.recycle()
+                flipped
+            } else {
+                raw
+            }
             // 缩到 ≤1080 宽的自有副本（view.bitmap 每次新分配，原件可回收）
             val s = if (bmp.width > 1080) 1080f / bmp.width else 1f
             val scaled = if (s < 1f) {

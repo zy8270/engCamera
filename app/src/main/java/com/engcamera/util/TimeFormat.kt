@@ -106,6 +106,18 @@ object TimeFormat {
         return runCatching { format(target, resolveDate(parsed)) }.getOrDefault(raw)
     }
 
+    /**
+     * 文本里的时刻（v0.6.52，时间选择器的初值）：解析不了返回 null。
+     *
+     * 与 [apply] 的区别是解析失败不吞掉、也不猜——选择器需要一个确定的年月日时分，
+     * 由调用方决定拿不到时退回"当前时间"。
+     */
+    fun parseToDate(raw: String): Date? {
+        if (raw.isBlank()) return null
+        val parsed = parse(raw) ?: return null
+        return runCatching { resolveDate(parsed) }.getOrNull()
+    }
+
     /** 解析出的时间 + 原文含哪些令牌（v0.6.50：视频烧录要把手动值当"流动起点"用） */
     class ParsedTime(val date: Date, val hasDate: Boolean, val hasTime: Boolean)
 

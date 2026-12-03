@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -747,7 +748,10 @@ fun CollageBurstThumb(
                     model = last.file,
                     contentDescription = I18n.t("连拍预览"),
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    // 同上（v0.6.52）：预览与保存方向保持一致
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { scaleX = if (last.mirror) -1f else 1f },
                 )
             } else {
                 Icon(
@@ -877,7 +881,11 @@ private fun CollageCell(
             model = item.file,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            // 成片镜像（v0.6.52）：缓存里是未镜像的原始 JPEG，保存时按 item.mirror 翻，
+            // 预览这里同样翻一次，否则拼图里看到的与存出来的左右相反
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { scaleX = if (item.mirror) -1f else 1f },
         )
         // 相册导入标记（左下角）：这类图不烧水印，标出来便于用户区分（v0.6.32）
         if (item.fromGallery) {

@@ -43,6 +43,9 @@ class WatermarkRepository(private val context: Context) {
     // 取景器辅助（v0.6.48，用户需求 2026-11-27）：构图线 / 水平仪，默认关、带记忆
     private val gridLinesKey = booleanPreferencesKey("grid_lines")
     private val levelGaugeKey = booleanPreferencesKey("level_gauge")
+    // 前后摄镜像（v0.6.52，用户需求 2026-12-03）：取景器与成片一起水平翻转，默认关
+    private val frontMirrorKey = booleanPreferencesKey("front_mirror")
+    private val backMirrorKey = booleanPreferencesKey("back_mirror")
     private val themeModeKey = stringPreferencesKey("theme_mode")
     private val templatesKey = stringPreferencesKey("templates_v1") // 用户导入的水印模板
     private val deletableMigratedKey = booleanPreferencesKey("deletable_migrated_v1")
@@ -128,6 +131,19 @@ class WatermarkRepository(private val context: Context) {
     /** 水平仪（v0.6.48，用户需求 2026-11-27）：取景框水平参考线，默认关、带记忆 */
     private val _levelGauge = MutableStateFlow(false)
     val levelGauge: StateFlow<Boolean> = _levelGauge.asStateFlow()
+
+    /**
+     * 前摄镜像（v0.6.52，用户需求 2026-12-03；v0.6.53 按用户直觉纠正语义）。
+     *
+     * 基准是**手机系统相机的自拍习惯**：关（默认）= 与系统相机自拍完全一致
+     * （取景器镜像、成片也镜像）；开 = 左右取反（两者都不镜像）。
+     */
+    private val _frontMirror = MutableStateFlow(false)
+    val frontMirror: StateFlow<Boolean> = _frontMirror.asStateFlow()
+
+    /** 后摄镜像（v0.6.52）：关（默认）=不镜像；开=取景器与成片一起左右翻 */
+    private val _backMirror = MutableStateFlow(false)
+    val backMirror: StateFlow<Boolean> = _backMirror.asStateFlow()
 
     /** 外观主题：跟随系统 / 日间 / 夜间（默认跟随系统） */
     private val _themeMode = MutableStateFlow(ThemeMode.SYSTEM)
@@ -247,6 +263,8 @@ class WatermarkRepository(private val context: Context) {
             _delaySeconds.value = (context.appDataStore.data.first()[delaySecondsKey] ?: 0).coerceIn(0, 999)
             _gridLines.value = context.appDataStore.data.first()[gridLinesKey] ?: false
             _levelGauge.value = context.appDataStore.data.first()[levelGaugeKey] ?: false
+            _frontMirror.value = context.appDataStore.data.first()[frontMirrorKey] ?: false
+            _backMirror.value = context.appDataStore.data.first()[backMirrorKey] ?: false
             _themeMode.value = context.appDataStore.data.first()[themeModeKey]
                 ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM
@@ -688,6 +706,22 @@ class WatermarkRepository(private val context: Context) {
         _levelGauge.value = value
         scope.launch {
             context.appDataStore.edit { it[levelGaugeKey] = value }
+        }
+    }
+
+    /** 前摄镜像：关（默认）=与系统相机自拍一致；开=左右取反 */
+    fun setFrontMirror(value: Boolean) {
+        _frontMirror.value = value
+        scope.launch {
+            context.appDataStore.edit { it[frontMirrorKey] = value }
+        }
+    }
+
+    /** 后摄镜像：关（默认）=不镜像；开=取景器与成片一起左右翻 */
+    fun setBackMirror(value: Boolean) {
+        _backMirror.value = value
+        scope.launch {
+            context.appDataStore.edit { it[backMirrorKey] = value }
         }
     }
 

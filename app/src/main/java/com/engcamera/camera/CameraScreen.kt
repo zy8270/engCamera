@@ -490,6 +490,19 @@ fun CameraScreen(
             }
             val navLifecycle = LocalLifecycleOwner.current
 
+            // 前后摄镜像开关（v0.6.52，用户需求 2026-12-03；v0.6.53 按用户直觉纠正语义）。
+            //
+            // 基准 = 系统自带相机的习惯：前摄自拍是镜像的，后摄不镜像。CameraX 的 Preview
+            // 对前摄默认就是镜像的（MIRROR_MODE_ON_FRONT_ONLY），正好与这个基准一致；
+            // 但它对 ImageCapture 完全不支持镜像，所以成片得我们自己在解码后补。
+            //   前摄：开关关 = 与系统相机自拍一致（取景器镜像 + 成片也镜像）
+            //         开关开 = 左右取反（取景器不镜像 + 成片不镜像）
+            //   后摄：开关关 = 不镜像；开 = 取景器与成片一起翻
+            // 即取景器只翻「偏离 CameraX 原生镜像」的那一半，成片始终补足到与取景器一致。
+            val frontMirror by vm.frontMirror.collectAsState()
+            val backMirror by vm.backMirror.collectAsState()
+            val previewFlip = if (ui.frontCamera) frontMirror else backMirror
+
             DisposableEffect(navLifecycle) {
                 val engine = CameraEngine(context, navLifecycle)
                 vm.attachEngine(engine)
@@ -581,7 +594,7 @@ fun CameraScreen(
                     vm.rebind = null
                     vm.rebindForce = null
                     // 进编辑器前截取取景器一帧作静态预览背景（低配所见即所得，用户拍板 2026-10-16）
-                    EditorBackdrop.capture(previewView)
+                    EditorBackdrop.capture(previewView, mirrored = previewFlip)
                     // 释放闸门：先注册可用性回调再关相机——编辑器据此在真正释放完后
                     // 才显示眼睛（用户拍板 2026-10-16）
                     CameraGate.markReleasing(context)
@@ -590,6 +603,14 @@ fun CameraScreen(
             }
 
             val rot = ui.uiRotation
+
+            // 取景器翻转落到 PreviewView 自身（v0.6.52）：scaleX=-1 连画面一起水平翻，
+            // 切前后摄/改开关都会立即生效。previewView.bitmap（编辑器背景、液态玻璃采样）
+            // 走的是 TextureView 自身像素，不受 View 的 scaleX 影响——所以两处调用点
+            // 都按 previewFlip 手动翻一次，保证"所见即所得"不在这里破功。
+            androidx.compose.runtime.SideEffect {
+                previewView.scaleX = if (previewFlip) -1f else 1f
+            }
 
             // 拍照确认标注 / 添加水印（相册选图）两种界面都临时关闭相机（用户需求
             // 2026-10-17）：界面上用不到相机，挂着既耗电又让「常亮」闪光灯整段亮着。
@@ -774,7 +795,7 @@ fun CameraScreen(
                         rot = rot,
                         onOpenEditor = {
                             // 同上：跳转动作时截帧（dispose 里截太晚）
-                            EditorBackdrop.capture(previewView)
+                            EditorBackdrop.capture(previewView, mirrored = previewFlip)
                             onOpenEditor()
                         },
                         collageColumns = collageSettings.columns,
@@ -783,6 +804,7 @@ fun CameraScreen(
                         gridLines = gridLines,
                         levelGauge = levelGauge,
                         levelRoll = { levelRollState.value },
+                        mirrored = previewFlip,
                     )
                 }
 
@@ -1120,6 +1142,9 @@ private fun SettingsDrawer(
     // 取景器辅助（v0.6.48，用户需求 2026-11-27）：顶部卡片区显示激活态
     val gridLines by vm.gridLines.collectAsState()
     val levelGauge by vm.levelGauge.collectAsState()
+    // 前后摄镜像（v0.6.52，用户需求 2026-12-03）：存储设置组内两个开关
+    val frontMirror by vm.frontMirror.collectAsState()
+    val backMirror by vm.backMirror.collectAsState()
     val watermark by vm.watermark.collectAsState()
     val themeMode by vm.themeMode.collectAsState()
     val languageMode by vm.languageMode.collectAsState()
@@ -1546,6 +1571,28 @@ private fun SettingsDrawer(
                     )
                 }
 
+                // ---------- 镜头镜像（v0.6.54，用户需求 2026-12-03：从存储设置里提出，
+                // 单独成组放在存储设置上面） ----------
+                // 前摄关（默认）= 与手机系统相机的自拍一致（取景器镜像、成片也镜像）；
+                // 开 = 左右取反。后摄关 = 不镜像；开 = 取景器与成片一起翻。
+                SettingsGroupHeader(I18n.t("镜头镜像"), expandedGroup == SettingsGroup.MIRROR) {
+                    toggle(SettingsGroup.MIRROR)
+                }
+                SettingsGroupBody(expandedGroup == SettingsGroup.MIRROR) {
+                    SettingsSwitchRow(
+                        title = I18n.t("前摄镜像"),
+                        desc = I18n.t("关闭时与系统相机自拍一致；开启则左右取反"),
+                        checked = frontMirror,
+                        onChange = { vm.setFrontMirror(it) },
+                    )
+                    SettingsSwitchRow(
+                        title = I18n.t("后摄镜像"),
+                        desc = I18n.t("取景器与照片一起左右翻转"),
+                        checked = backMirror,
+                        onChange = { vm.setBackMirror(it) },
+                    )
+                }
+
                 // ---------- 存储设置（用户需求 2026-11-09，置底） ----------
                 SettingsGroupHeader(I18n.t("存储设置"), expandedGroup == SettingsGroup.STORAGE) {
                     toggle(SettingsGroup.STORAGE)
@@ -1611,7 +1658,7 @@ private fun SettingsDrawer(
                         context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
                     }.getOrDefault(0L)
                     Text(
-                        "Rnzhy 2026.11.27 $versionCode engCamera MIT",
+                        "Rnzhy 2026.12.03 $versionCode engCamera MIT",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -1640,8 +1687,9 @@ private fun SettingsDrawer(
 
 /** 设置抽屉的可折叠分组（v0.6.18，用户需求 2026-11-09）：同级手风琴，仅一个展开。
  *  v0.6.47 追加 VOLUME_DELAY；v0.6.48 该组拆解（音量键放回平铺、延时入口移到顶部卡片），
- *  新增 UI_LANGUAGE（外观/语言/快门相关，排第一）。 */
-private enum class SettingsGroup { UI_LANGUAGE, WATERMARK, ZOOM, QUALITY, STORAGE }
+ *  新增 UI_LANGUAGE（外观/语言/快门相关，排第一）。
+ *  v0.6.54 追加 MIRROR（前/后摄镜像从存储设置提出，单独成组排在存储设置前）。 */
+private enum class SettingsGroup { UI_LANGUAGE, WATERMARK, ZOOM, QUALITY, MIRROR, STORAGE }
 
 /** 分组标题：整行可点，右侧展开/收起状态图标（箭头随状态翻转） */
 @Composable
@@ -2116,15 +2164,23 @@ private fun PreviewArea(
     gridLines: Boolean = false,
     levelGauge: Boolean = false,
     levelRoll: () -> Float = { 0f },
+    // 取景器是否被水平翻转（v0.6.52）：对焦取点要按镜像后的位置换算
+    mirrored: Boolean = false,
 ) {
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     Box(
         modifier
             .aspectRatio(3f / 4f)
             // 空白预览区点击对焦测光；水印块自身的点击（进编辑器）在其手势层被消费，不会到这里
-            .pointerInput(Unit) {
+            .pointerInput(mirrored) {
                 detectTapGestures { pos ->
-                    if (vm.focusAt(pos.x, pos.y)) focusPoint = pos
+                    // 取景器被 scaleX=-1 翻过时，屏幕上看到的点对应预览控件内的对称点
+                    val target = if (mirrored) {
+                        Offset(if (size.width > 0) size.width - pos.x else pos.x, pos.y)
+                    } else {
+                        pos
+                    }
+                    if (vm.focusAt(target.x, target.y)) focusPoint = pos
                 }
             }
             // 双指捏合电子变焦（Initial pass 拦截：捏合优先于水印拖动/对焦点击）
@@ -2152,12 +2208,15 @@ private fun PreviewArea(
             modifier = Modifier.matchParentSize(),
         )
         // 液态玻璃实时采样源：PreviewView 当前帧（TextureView 模式可 getBitmap）。
-        // 上一次帧在下次采样时回收（本 lambda 串行调用，覆盖层拿到的位图只读不回收）
-        val backdropProvider = remember(previewView) {
+        // 上一次帧在下次采样时回收（本 lambda 串行调用，覆盖层拿到的位图只读不回收）。
+        // 取景器被 scaleX 翻转时，bitmap 仍是未翻转的原始像素——这里按 mirrored 补翻一次，
+        // 否则玻璃卡的折射采样与屏幕上看到的画面左右相反（v0.6.52）
+        val backdropProvider = remember(previewView, mirrored) {
             var last: android.graphics.Bitmap? = null
             {
                 last?.recycle()
                 val fresh = runCatching { previewView.bitmap }.getOrNull()
+                    ?.let { if (mirrored) mirrorBitmap(it) else it }
                 last = fresh
                 fresh
             }
@@ -3753,4 +3812,16 @@ private fun ThemeModeSelector(
             )
         }
     }
+}
+
+/**
+ * 水平翻转一张位图（v0.6.52）。返回新位图，**入参原图不动**（调用方自己决定回收）。
+ *
+ * 用在两处：取景器被 scaleX=-1 翻转时的 [PreviewView.bitmap] 采样（液态玻璃折射源），
+ * 以及进编辑器时的取景器截帧——这两处拿到的都是 TextureView 的原始像素，
+ * 不受 View 的 scaleX 影响，必须手动补翻才能与屏幕所见一致。
+ */
+internal fun mirrorBitmap(src: android.graphics.Bitmap): android.graphics.Bitmap {
+    val m = android.graphics.Matrix().apply { preScale(-1f, 1f) }
+    return android.graphics.Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
 }

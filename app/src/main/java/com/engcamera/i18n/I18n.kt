@@ -104,6 +104,12 @@ private val EN_DICT: Map<String, String> = mapOf(
     "照片画质" to "Photo quality",
     "视频画质" to "Video quality",
     "存储设置" to "Storage",
+    "镜头镜像" to "Camera mirror",
+    "前摄镜像" to "Front camera mirror",
+    "关闭时与系统相机自拍一致；开启则左右取反" to
+        "Off matches the system camera selfie; on flips left/right",
+    "后摄镜像" to "Back camera mirror",
+    "取景器与照片一起左右翻转" to "Flip viewfinder and photo horizontally",
     "工程名作水印标题" to "Project name as title",
     "新建工程时，工程名自动填入水印标题" to
         "New projects auto-fill the watermark title with their name",
@@ -169,6 +175,7 @@ private val EN_DICT: Map<String, String> = mapOf(
     "字段类型" to "Field type",
     "工程名称" to "Project name",
     "时间" to "Time",
+    "选择时间" to "Pick time",
     "位置" to "Location",
     "天气" to "Weather",
     "计数" to "Count",

@@ -1627,6 +1627,7 @@ private fun EditFieldDialog(
     val dialogView = LocalView.current
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val dialogContext = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(field.id) {
         valueFocus.requestFocus()
         (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
@@ -1717,38 +1718,84 @@ private fun EditFieldDialog(
                 } else {
                     OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text(I18n.t("标签")) }, singleLine = true)
                 }
-                OutlinedTextField(
-                    value = valueTfv,
-                    onValueChange = { v ->
-                        // 计数只允许纯数字；手动输入即停止跟随刷新值
-                        valueTfv = v
-                        value = if (isCount) v.text.filter { it.isDigit() }.take(6) else v.text
-                        followLocation = false
-                        followWeather = false
-                        // 真正动过 input 才算自定义（见 inputEdited 注释）
-                        inputEdited = true
-                        autoFilled = false
-                    },
-                    modifier = Modifier.focusRequester(valueFocus),
-                    label = {
-                        Text(
-                            when {
-                                isCount -> I18n.t("数值（纯数字，每次拍照保存后自动 +1）")
-                                isDateTime -> I18n.t("时间（留空 = 拍照时自动填写当前时间）")
-                                isLocation -> I18n.t("位置（留空 = 拍照时自动定位）")
-                                isWeather -> I18n.t("天气（留空 = 拍照时自动获取）")
-                                isVerify -> I18n.t("验证文字（留空 = 已验证照片真实性）")
-                                isSubtitle -> I18n.t("副标题（留空 = 执勤巡逻）")
-                                else -> I18n.t("内容")
-                            },
-                        )
-                    },
-                    keyboardOptions = if (isCount) {
-                        KeyboardOptions(keyboardType = KeyboardType.Number)
-                    } else {
-                        KeyboardOptions.Default
-                    },
-                )
+                // 时间字段（v0.6.52，用户需求 2026-12-03）：输入框收短，右侧跟一个方形
+                // 编辑按钮，点开走系统的日期/时间选择器；提示文字不再写「留空 = …」
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = valueTfv,
+                        onValueChange = { v ->
+                            // 计数只允许纯数字；手动输入即停止跟随刷新值
+                            valueTfv = v
+                            value = if (isCount) v.text.filter { it.isDigit() }.take(6) else v.text
+                            followLocation = false
+                            followWeather = false
+                            // 真正动过 input 才算自定义（见 inputEdited 注释）
+                            inputEdited = true
+                            autoFilled = false
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(valueFocus),
+                        label = {
+                            Text(
+                                when {
+                                    isCount -> I18n.t("数值（纯数字，每次拍照保存后自动 +1）")
+                                    isDateTime -> I18n.t("时间")
+                                    isLocation -> I18n.t("位置（留空 = 拍照时自动定位）")
+                                    isWeather -> I18n.t("天气（留空 = 拍照时自动获取）")
+                                    isVerify -> I18n.t("验证文字（留空 = 已验证照片真实性）")
+                                    isSubtitle -> I18n.t("副标题（留空 = 执勤巡逻）")
+                                    else -> I18n.t("内容")
+                                },
+                            )
+                        },
+                        keyboardOptions = if (isCount) {
+                            KeyboardOptions(keyboardType = KeyboardType.Number)
+                        } else {
+                            KeyboardOptions.Default
+                        },
+                    )
+                    if (isDateTime) {
+                        Spacer(Modifier.width(8.dp))
+                        // 方形编辑按钮：点开时间选择器（宽高与输入框同高，视觉上成一组）
+                        Box(
+                            Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                    RoundedCornerShape(12.dp),
+                                )
+                                .clickable {
+                                    focusManager.clearFocus()
+                                    keyboard?.hide()
+                                    // 初值 = 输入框里能解析出的时刻，否则当前时间
+                                    showDateTimePicker(
+                                        context = dialogContext,
+                                        initial = com.engcamera.util.TimeFormat
+                                            .parseToDate(value) ?: java.util.Date(),
+                                        pattern = timeFormat,
+                                    ) { text ->
+                                        // 选完即视为用户输入（进入自定义），与打字同语义
+                                        markUserEdit(text)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = I18n.t("选择时间"),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
                 // 时间格式选择器（v0.6.18，用户需求 2026-11-09）：紧贴时间输入框下方。
                 // 只对"时间整串渲染"的模板显示——打卡/巡逻等固定版式模板改了也不生效，隐藏
                 if (isDateTime && timeFormatSupported) {
@@ -2385,6 +2432,52 @@ private fun AddressChip(
             maxLines = 1,
         )
     }
+}
+
+/**
+ * 时间选择器（v0.6.52，用户需求 2026-12-03）：输入框右侧方形按钮呼出。
+ *
+ * 先选日期、再选时分，两级都用系统原生对话框——它们自带界面语言的本地化与
+ * 深浅色适配，比自绘两套（日期+钟面）省事且不会跟系统风格打架。
+ * 选完按当前时间格式串回填输入框（[TimeFormat.format]），用户改格式后重选仍是新格式。
+ */
+private fun showDateTimePicker(
+    context: android.content.Context,
+    initial: java.util.Date,
+    pattern: String,
+    onPicked: (String) -> Unit,
+) {
+    val cal = java.util.Calendar.getInstance().apply { time = initial }
+    val y = cal.get(java.util.Calendar.YEAR)
+    val mo = cal.get(java.util.Calendar.MONTH)
+    val d = cal.get(java.util.Calendar.DAY_OF_MONTH)
+
+    android.app.DatePickerDialog(
+        context,
+        { _, year, month, day ->
+            // 日期定完再问时分；用户取消时分就整体放弃（不半途写入一个 00:00）
+            android.app.TimePickerDialog(
+                context,
+                { _, hour, minute ->
+                    val picked = java.util.Calendar.getInstance().apply {
+                        set(year, month, day, hour, minute, 0)
+                        set(java.util.Calendar.MILLISECOND, 0)
+                    }
+                    onPicked(
+                        com.engcamera.util.TimeFormat.format(
+                            pattern,
+                            picked.time,
+                        ),
+                    )
+                },
+                cal.get(java.util.Calendar.HOUR_OF_DAY),
+                cal.get(java.util.Calendar.MINUTE),
+                // 24 小时制：水印时间格式默认就是 HH:mm，跟系统设置无关更好预期
+                true,
+            ).show()
+        },
+        y, mo, d,
+    ).show()
 }
 
 /** 「时间格式」入口行（v0.6.18，用户需求 2026-11-09）：时间输入框正下方，点开格式选择器 */

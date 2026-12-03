@@ -818,6 +818,39 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
 
     fun setLevelGauge(value: Boolean) = container.repository.setLevelGauge(value)
 
+    /**
+     * 前摄镜像（v0.6.52，用户需求 2026-12-03；v0.6.53 按用户直觉纠正语义）。
+     *
+     * 语义基准是**手机系统相机的自拍习惯**：关（默认）= 与系统相机自拍完全一致
+     * （取景器镜像、成片也镜像）；开 = 左右取反（取景器与成片都不镜像）。
+     */
+    val frontMirror: StateFlow<Boolean> = container.repository.frontMirror
+
+    fun setFrontMirror(value: Boolean) {
+        container.repository.setFrontMirror(value)
+        // 取景器的翻转是 View 级属性（见 CameraScreen 的 previewFlip），组合会立即跟随；
+        // 成片方向在拍照时读开关，不需要重绑
+    }
+
+    /** 后摄镜像（v0.6.52）：关（默认）=不镜像；开=取景器与成片一起左右翻 */
+    val backMirror: StateFlow<Boolean> = container.repository.backMirror
+
+    fun setBackMirror(value: Boolean) = container.repository.setBackMirror(value)
+
+    /**
+     * 这张成片是否要水平翻转（v0.6.53）。
+     *
+     * 取景器侧：前摄由 CameraX 天然镜像、后摄不镜像，`previewFlip` 只翻「偏离原生」的那半。
+     * 成片侧：ImageCapture 一律不镜像，所以要在这里补成「与取景器所见一致」——
+     * 前摄默认镜像（开关关）时成片要翻，开关开时不翻；后摄与开关同向。
+     */
+    fun mirrorFor(front: Boolean): Boolean =
+        if (front) {
+            !container.repository.frontMirror.value
+        } else {
+            container.repository.backMirror.value
+        }
+
     /** 外观主题：跟随系统 / 日间 / 夜间 */
     val themeMode: StateFlow<ThemeMode> = container.repository.themeMode
 
@@ -1345,6 +1378,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         locationSource.requestFreshFix()
         playShutterIfNeeded()
         val frameRotation = frameRotationFor(quantizedRoll.value)
+        // 成片镜像（v0.6.52）：按快门瞬间的镜头与开关定格，之后改设置不影响这张
+        val mirror = mirrorFor(e.frontCamera)
         val file = File(context.cacheDir, "photo_${System.currentTimeMillis()}.jpg")
         e.takePhoto(file) { ok ->
             if (!ok) {
@@ -1357,7 +1392,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                 // 手动点保存（快门变下载图标）才写相册；X 丢弃
                 viewModelScope.launch(Dispatchers.IO) {
                     runCatching {
-                        val upright = decodeUpright(file)
+                        val upright = decodeUpright(file, mirror = mirror)
                         confirmTempFile = file
                         confirmFrameRotation = frameRotation
                         // 按下快门定格：水印状态/时间/位置冻结（用户拍板 2026-10-16），
@@ -1389,7 +1424,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             _ui.update { it.copy(shutterTick = it.shutterTick + 1) }
             viewModelScope.launch(Dispatchers.IO) {
                 try {
-                    burnAndSave(file, frameRotation)
+                    burnAndSave(file, frameRotation, mirror = mirror)
                     incrementCount()
                     _ui.update { it.copy(capturing = false) }
                     _mediaVersion.value += 1
@@ -1402,8 +1437,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         }
     }
 
-    /** 解码临时照片并按 EXIF 转正（上限采样防 OOM），burnAndSave 与确认态共用 */
-    private fun decodeUpright(tempFile: File): Bitmap {
+    /**
+     * 解码临时照片并按 EXIF 转正（上限采样防 OOM），burnAndSave 与确认态共用。
+     *
+     * `mirror`（v0.6.52，用户需求 2026-12-03）= 是否水平翻转成片，由拍照瞬间的镜头
+     * 与「前摄镜像/后摄镜像」开关决定——取景器在 View 层翻，成片必须同样翻，
+     * 两边方向才一致（CameraX 的 ImageCapture 不支持镜像，只能在这里做）。
+     */
+    private fun decodeUpright(tempFile: File, mirror: Boolean = false): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(tempFile.absolutePath, bounds)
         var sample = 1
@@ -1414,13 +1455,15 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         val src = BitmapFactory.decodeFile(tempFile.absolutePath, opts)
             ?: error(I18n.t("照片解码失败"))
         val deg = MediaSaver.exifDegrees(tempFile.absolutePath)
-        return if (deg != 0) {
-            val m = Matrix().apply { postRotate(deg.toFloat()) }
-            Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true).also {
-                if (it != src) src.recycle()
-            }
-        } else {
-            src
+        // 旋转与镜像合成一个矩阵：先按 EXIF 转正，再水平翻转（顺序不影响结果——
+        // 镜像与旋转可交换，但写在同一个矩阵里省一次全图拷贝）
+        if (deg == 0 && !mirror) return src
+        val m = Matrix().apply {
+            if (deg != 0) postRotate(deg.toFloat())
+            if (mirror) postScale(-1f, 1f)
+        }
+        return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true).also {
+            if (it != src) src.recycle()
         }
     }
 
@@ -1725,9 +1768,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     /**
      * 拍照合成流程（计划书 5.1）：采样解码 -> EXIF 转正 -> 烧录水印 -> 存 MediaStore -> 删临时。
      * frameRotation 为屏幕系→成片系的换算角（只由持机方向决定，不能用 EXIF——EXIF 含传感器基准角）。
+     * mirror（v0.6.52）= 成片是否水平翻转，与取景器的翻转保持一致。
      */
-    private suspend fun burnAndSave(tempFile: File, frameRotation: Int) {
-        val upright = decodeUpright(tempFile)
+    private suspend fun burnAndSave(tempFile: File, frameRotation: Int, mirror: Boolean = false) {
+        val upright = decodeUpright(tempFile, mirror = mirror)
         // 水印全关时成片=原图：只保存一张（即使"保存原图"开着也不重复存两张）；
         // 但防伪码或品牌角标开着时仍须走烧录路径（右下角要印东西）
         val noWatermark = effectiveWatermark.value.fields.none { it.enabled }
@@ -2030,6 +2074,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         // 快门瞬间冻结（与拍照确认页同款语义）
         val frozenWatermark = effectiveWatermark.value
         val frozenDynamic = dynamic.value
+        // 成片镜像（v0.6.52）：同样在快门瞬间定格，逐张随当时的镜头/开关
+        val frozenMirror = mirrorFor(e.frontCamera)
         e.takePhoto(temp) { ok ->
             if (!ok) {
                 temp.delete()
@@ -2057,6 +2103,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                         rotationDeg = roll.toFloat(),
                         uprightWidth = w,
                         uprightHeight = h,
+                        mirror = frozenMirror,
                     )
                     _ui.update {
                         it.copy(collageItems = it.collageItems + item, collageCapturing = false)
@@ -2404,11 +2451,15 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             }
             val src = BitmapFactory.decodeFile(item.file.absolutePath, opts) ?: return@runCatching null
             val deg = runCatching { MediaSaver.exifDegrees(item.file.absolutePath) }.getOrDefault(0)
-            if (deg == 0) {
+            // 成片镜像（v0.6.52）：与取景器同一个开关，按快门瞬间定格在 item.mirror 上
+            if (deg == 0 && !item.mirror) {
                 // inMutable 在个别解码器上仍可能返回不可变位图，兜底拷一份可变的
                 if (src.isMutable) src else src.copy(Bitmap.Config.ARGB_8888, true).also { src.recycle() }
             } else {
-                val m = Matrix().apply { postRotate(deg.toFloat()) }
+                val m = Matrix().apply {
+                    if (deg != 0) postRotate(deg.toFloat())
+                    if (item.mirror) postScale(-1f, 1f)
+                }
                 Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true).also {
                     if (it !== src) src.recycle()
                 }
