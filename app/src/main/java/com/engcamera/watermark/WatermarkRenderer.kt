@@ -2617,7 +2617,14 @@ object WatermarkRenderer {
         gravityAnchor: Boolean = false,
         skipGlassCard: Boolean = false,
         antiFakeCode: String? = null,
+        // 全屏水印（v0.6.55，用户需求 2026-12-04）：默认取全局当前值，调用点无需改动。
+        // 层级=原图之上、拍摄水印之下（在方法最开头画，之后的一切都盖在它上面）
+        fullScreenWatermark: com.engcamera.data.FullScreenWatermark =
+            com.engcamera.data.FullScreenWatermarkStore.current,
     ) {
+        com.engcamera.util.FullScreenWatermarkRenderer.drawOnCanvas(
+            canvas, canvasW, canvasH, fullScreenWatermark,
+        )
         val tpl = WatermarkTemplates.find(state.templateId)
         val isWeb = tpl?.backend == TemplateBackend.WEB && tpl.html != null
         var renderState = state
@@ -2729,6 +2736,8 @@ object WatermarkRenderer {
      *  两者共用 [com.engcamera.util.BottomMarks.drawBottomCorner] 的同一个旋转矩阵，
      *  避免预览与成片错位。开关互相独立：防伪码默认关、品牌角标默认开。 */
     private fun drawBottomMarks(canvas: Canvas, canvasW: Int, canvasH: Int, state: WatermarkState, code: String?) {
+        // v0.6.57（用户需求 2026-12-05）：总开关关掉 = 右下角什么都不画（两个分开关失效）
+        if (!state.marksEnabled) return
         val showCode = state.antiFake && !code.isNullOrBlank()
         val showBadge = state.brandBadge
         if (!showCode && !showBadge) return

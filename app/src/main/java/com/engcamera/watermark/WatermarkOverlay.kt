@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -95,6 +96,17 @@ fun WatermarkOverlay(
     // 水印块/齿轮占位在浮层坐标系内的包围盒回调（v226）：宿主（添加水印标注态）
     // 据此做长按命中判定——按住水印块才接管拖动移动水印；不需要时传 null
     onBlockBounds: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
+    /**
+     * 是否叠画全屏水印（v0.6.56，用户需求 2026-12-05）。
+     *
+     * 用户明确要求：全屏水印「只作用到相片和视频上面，不能作用到 app 界面上」。
+     * 所以：
+     * - **实时取景器**（相机主页 PreviewArea）传 false——那里是 app 界面，不是照片
+     * - **代表照片的预览**（添加水印/拍照确认/编辑器预览/设置面板预览）传 true，
+     *   因为它们展示的就是成片效果
+     * 烧录侧不受此参数影响：drawOnCanvas 恒定先铺网格（照片底层）。
+     */
+    showFullScreenWatermark: Boolean = true,
 ) {
     BoxWithConstraints(modifier = modifier) {
         val density = LocalDensity.current
@@ -164,6 +176,26 @@ fun WatermarkOverlay(
         }
 
         if (widthPx > 0 && heightPx > 0) {
+            // 全屏水印（v0.6.55；v0.6.56 加开关）：画在**最底层**——原图之上、
+            // 拍摄水印之下。与烧录 drawOnCanvas 的绘制顺序同构（那边也是开头先铺）。
+            //
+            // v0.6.58（用户需求 2026-12-05）：**必须 clipToBounds**。平铺是在旋转后的
+            // 坐标系里按对角线外接方铺的，会画到本浮层矩形之外；Compose 的 Canvas
+            // 默认**不裁剪**子绘制，于是网格溢出取景框、糊满整个 app 界面（用户：
+            // "app 全屏都有，丑死了"）。裁剪后只留在照片/取景框区域内。
+            val fsWatermark by com.engcamera.data.FullScreenWatermarkStore.state.collectAsState()
+            if (showFullScreenWatermark && fsWatermark.enabled) {
+                androidx.compose.foundation.Canvas(
+                    Modifier.fillMaxSize().clipToBounds(),
+                ) {
+                    com.engcamera.util.FullScreenWatermarkRenderer.drawOnCanvas(
+                        this.drawContext.canvas.nativeCanvas,
+                        size.width.roundToInt(),
+                        size.height.roundToInt(),
+                        fsWatermark,
+                    )
+                }
+            }
             // 锚点：重力参照系 → 本浮层所在的屏幕参照系（见参数注释）
             val (anchorSx, anchorSy) = WatermarkRenderer.rotateAnchor(state.anchorX, state.anchorY, gravityRollDeg)
             // 齿轮占位两用：全字段关闭，或网页模板尚未渲染出图（可拖动=改锚点，点击=进编辑器）
@@ -463,7 +495,8 @@ fun WatermarkOverlay(
         // 必须与烧录**同一套原生绘制**（同一函数/画笔/字号/留白/重力换算）才能所见即所得——
         // 用 Compose Text 会因字号基准（sp vs px）与边距不同而位置样式都偏。
         // 叠在最后 = 最上层，与烧录顺序一致（水印块拖到右下角时它们仍可见）。
-        if ((state.antiFake || state.brandBadge) && widthPx > 0 && heightPx > 0) {
+        // v0.6.57（用户需求 2026-12-05）：marksEnabled 是总开关，关掉后两个分开关都不生效
+        if (state.marksEnabled && (state.antiFake || state.brandBadge) && widthPx > 0 && heightPx > 0) {
             // 角标位图在组合期取一次（current 会查表/解码），不能放进逐帧 draw lambda
             val badgeBmp = remember(state.brandBadge, state.brandBadgeFile) {
                 if (state.brandBadge) {

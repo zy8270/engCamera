@@ -58,8 +58,11 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
@@ -89,11 +92,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
@@ -141,10 +149,21 @@ import com.engcamera.watermark.WatermarkRenderer
 import kotlin.math.roundToInt
 import com.engcamera.i18n.I18n
 
-/** 水印编辑器（计划书 3.4）：字段增删、启用禁用、拖动排序、重力开关，修改即时保存。 */
+/** 水印编辑器（计划书 3.4）：字段增删、启用禁用、拖动排序、重力开关，修改即时保存。
+ *
+ *  @param embedded v0.6.58（用户需求 2026-12-05）：作为**相机页内嵌面板**运行（跟手滑入/滑出）。
+ *         内嵌时相机页的取景器仍在背后活着，所以不显示「眼睛」开关（会与主相机的绑定冲突），
+ *         关掉面板后直接看到的就是实时主界面。独立页面（导航进入）时保持原样。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditorScreen(onBack: () -> Unit) {
+fun EditorScreen(
+    onBack: () -> Unit,
+    // v0.6.58：作为相机页内嵌面板运行（跟手滑入/滑出）。内嵌时相机页的取景器仍在
+    // 背后活着，所以不显示「眼睛」开关（会与主相机绑定互抢），左滑手势也由相机页的
+    // 静态父层统一处理（面板自身在平移，局部坐标不可用于算位移）。
+    embedded: Boolean = false,
+) {
     val vm: EditorViewModel = viewModel()
     val context = LocalContext.current
     // 退出编辑器时先关掉所有本地对话框再导航（v0.6.24 修复）。
@@ -157,13 +176,19 @@ fun EditorScreen(onBack: () -> Unit) {
         onBack()
     }
     // 系统栏图标对比度按当前主题（相机页强制浅色图标，回到本页恢复）
+    // v0.6.58：内嵌模式下**不动系统栏**——相机页已经设好浅色图标，两个页面同时
+    // 设置会互相覆盖（面板滑出/收起时状态栏图标闪烁）
     val dark = LocalAppDarkTheme.current
-    DisposableEffect(dark) {
-        val style =
-            if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-            else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-        (context as? ComponentActivity)?.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-        onDispose { }
+    DisposableEffect(dark, embedded) {
+        if (embedded) {
+            onDispose { }
+        } else {
+            val style =
+                if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            (context as? ComponentActivity)?.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            onDispose { }
+        }
     }
     val state by vm.state.collectAsState()
     val dynamic by vm.dynamic.collectAsState()
@@ -277,6 +302,8 @@ fun EditorScreen(onBack: () -> Unit) {
     }
 
     // ---------- 眼睛开关：预览背景换相机实时画面（所见即所得参考调整，默认闭眼） ----------
+    // v0.6.58：**内嵌模式不提供**——相机页的取景器正在用它自己那份相机绑定，编辑器再绑
+    // 一个会互抢（相机设备只允许单绑定方）。内嵌时面板背后就是活的取景器，不需要它。
     var eyeOpen by remember { mutableStateOf(false) }
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     val hasCameraPermission = remember {
@@ -294,8 +321,8 @@ fun EditorScreen(onBack: () -> Unit) {
     // 必已空闲，直接绑定即可，无需任何等待/看门狗（用户拍板方案 2026-10-16）
     val cameraReady by com.engcamera.camera.CameraGate.ready.collectAsState()
     val cameraBound = remember { mutableStateOf(false) }
-    DisposableEffect(eyeOpen, lifecycleOwner) {
-        if (!eyeOpen || !hasCameraPermission) {
+    DisposableEffect(eyeOpen, lifecycleOwner, embedded) {
+        if (embedded || !eyeOpen || !hasCameraPermission) {
             cameraBound.value = false
             onDispose { }
         } else {
@@ -392,6 +419,71 @@ fun EditorScreen(onBack: () -> Unit) {
     var draggingId by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
 
+    // 左滑关闭（v0.6.57 引入；v0.6.58 内嵌化后由**相机页的静态父层**接管）。
+    //
+    // 为什么不在编辑器内部做：面板是靠 `graphicsLayer translationX` 平移的，
+    // 而 pointerInput 拿到的 `position` 是**该节点局部坐标**——节点自己在动，手指不动
+    // 也会产生位移增量，形成正反馈抖动。所以跟手位移必须由**不动的父层**来算，
+    // 见 CameraScreen 里的 editorPanel 手势。这里只在独立页面模式（embedded=false，
+    // 现已不用）保留一份最简单的自绘位移。
+    val exitFraction = remember { androidx.compose.animation.core.Animatable(0f) }
+    val editorScope = rememberCoroutineScope()
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { if (!embedded) translationX = -size.width * exitFraction.value }
+            // ⚠ v0.6.60：**必须条件挂载**。Compose 里只要节点带 pointerInput 就进入命中
+            // 测试并成为命中目标——即使 lambda 立刻 `if (embedded) return`，它作为包裹
+            // Scaffold 的最外层，也会把所有子节点（保存按钮/字段列表/滑杆）的触摸全部
+            // 挡掉，编辑器里点什么都不动。上一版就是靠 lambda 里 return 来"禁用"，是错的。
+            .then(
+                if (embedded) {
+                    Modifier
+                } else {
+                    Modifier.pointerInput(Unit) {
+                        val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var totalX = 0f
+                            var totalY = 0f
+                            var decided = false
+                            var closing = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                totalX += change.position.x - change.previousPosition.x
+                                totalY += change.position.y - change.previousPosition.y
+                                if (!decided &&
+                                    (kotlin.math.abs(totalX) > viewConfiguration.touchSlop ||
+                                        kotlin.math.abs(totalY) > viewConfiguration.touchSlop)
+                                ) {
+                                    decided = true
+                                    closing = kotlin.math.abs(totalX) > kotlin.math.abs(totalY) &&
+                                        totalX < 0
+                                }
+                                if (closing) {
+                                    change.consume()
+                                    val f = (-totalX / widthPx * 1.4f).coerceIn(0f, 1f)
+                                    editorScope.launch { exitFraction.snapTo(f) }
+                                }
+                            }
+                            if (closing) {
+                                if (exitFraction.value > 0.28f) {
+                                    editorScope.launch {
+                                        exitFraction.animateTo(1f, tween(160))
+                                        exitEditor()
+                                    }
+                                } else {
+                                    editorScope.launch { exitFraction.animateTo(0f, tween(160)) }
+                                }
+                            }
+                        }
+                    }
+                },
+            ),
+    ) {
     Scaffold(
         floatingActionButton = {
             // 工程组入口：屏幕右下角悬浮按钮（带阴影）
@@ -548,7 +640,8 @@ fun EditorScreen(onBack: () -> Unit) {
                     }
                     // 眼睛开关：主相机释放完才显示（CameraGate）；闭眼=静态预览；
                     // 睁眼=相机实时背景（水印居中纯展示，效果所见即所得）
-                    if (cameraReady) {
+                    // v0.6.58：内嵌模式隐藏（相机页取景器正占着相机，再绑会互抢）
+                    if (cameraReady && !embedded) {
                         Box(
                             Modifier
                                 .align(Alignment.BottomEnd)
@@ -656,11 +749,12 @@ fun EditorScreen(onBack: () -> Unit) {
                     // 没有计数字段的模板（打卡系列）在列表末尾兜底补一行
                     if (field.type == FieldType.COUNT) {
                         AntiFakeRow(
-                            enabled = state.antiFake,
+                            enabled = state.marksEnabled,
+                            antiFakeOn = state.antiFake,
                             manualCode = state.antiFakeCode,
                             badgeEnabled = state.brandBadge,
                             watermarkTooHigh = state.anchorY < 0.75f,
-                            onToggle = vm::setAntiFake,
+                            onToggle = vm::setMarksEnabled,
                             onOpen = { showAntiFakeDialog = true },
                         )
                     }
@@ -671,11 +765,12 @@ fun EditorScreen(onBack: () -> Unit) {
             if (state.fields.none { it.type == FieldType.COUNT }) {
                 item {
                     AntiFakeRow(
-                        enabled = state.antiFake,
+                        enabled = state.marksEnabled,
+                        antiFakeOn = state.antiFake,
                         manualCode = state.antiFakeCode,
                         badgeEnabled = state.brandBadge,
                         watermarkTooHigh = state.anchorY < 0.75f,
-                        onToggle = vm::setAntiFake,
+                        onToggle = vm::setMarksEnabled,
                         onOpen = { showAntiFakeDialog = true },
                     )
                     Spacer(Modifier.height(8.dp))
@@ -705,6 +800,7 @@ fun EditorScreen(onBack: () -> Unit) {
             }
         }
     }
+    } // Box（左滑关闭手势层）结束
 
     editingField?.let { field ->
         EditFieldDialog(
@@ -747,12 +843,12 @@ fun EditorScreen(onBack: () -> Unit) {
             onResetLogo = { vm.resetLogo() },
             onLogoSizeChange = { vm.setTemplateScalar("logoSize", it) },
             onDismiss = { editingField = null },
-            onConfirm = { label, value, isTitle ->
-                vm.updateField(field.id, label, value, isTitle)
+            onConfirm = { label, value, isTitle, picked ->
+                vm.updateField(field.id, label, value, isTitle, pickedAddress = picked)
                 editingField = null
             },
-            onConfirmAndSave = { label, value, isTitle ->
-                vm.updateField(field.id, label, value, isTitle)
+            onConfirmAndSave = { label, value, isTitle, picked ->
+                vm.updateField(field.id, label, value, isTitle, pickedAddress = picked)
                 editingField = null
                 exitEditor()
             },
@@ -800,6 +896,7 @@ fun EditorScreen(onBack: () -> Unit) {
     if (showAntiFakeDialog) {
         AntiFakeDialog(
             manualCode = state.antiFakeCode,
+            antiFakeOn = state.antiFake,
             badgeEnabled = state.brandBadge,
             badgeFile = state.brandBadgeFile,
             badgeLine1 = state.brandBadgeLine1,
@@ -808,14 +905,17 @@ fun EditorScreen(onBack: () -> Unit) {
             badgeScale = state.brandBadgeScale,
             onConfirm = { code ->
                 vm.setAntiFakeCode(code)
-                vm.setAntiFake(true)
+                // 分开关状态由对话框里的开关即时决定，点确定不再改动它
+                // （v0.6.57：以前无条件 setAntiFake(true)，会把用户刚关掉的分开关又打开）
                 showAntiFakeDialog = false
             },
-            // 自动生成（标题右侧）：清空手动码 = 回到按画面内容计算
+            // 自动生成（标题右侧）：清空手动码 = 回到按画面内容计算。
+            // v0.6.57：不再顺带打开分开关——开关状态只由那个开关本身控制
             onAutoGenerate = {
                 vm.setAntiFakeCode("")
-                vm.setAntiFake(true)
             },
+            // 防伪码分开关（v0.6.57）：与品牌角标各自独立，都受外层总开关约束
+            onAntiFakeEnabledChange = { vm.setAntiFake(it) },
             // 品牌角标：即时生效，不走「确定」提交（与 LogoRow 同款交互）
             onBadgeEnabledChange = { vm.setBrandBadge(it) },
             onPickBadge = { uri -> vm.setBrandBadgeImage(uri) },
@@ -842,13 +942,16 @@ fun EditorScreen(onBack: () -> Unit) {
 }
 
 /**
- * 防伪码 & 品牌行（v0.6.16 / v0.6.31）：字段列表末尾，标题+开关，副行点开编辑对话框。
- * 行开关**只管防伪码**（角标有自己独立的开关，在对话框里）。
+ * 防伪码 & 品牌行（v0.6.16 / v0.6.31 / v0.6.57）：字段列表末尾，标题+开关，副行点开编辑对话框。
+ *
+ * v0.6.57（用户需求 2026-12-05）：这一行的开关改成**总开关**（`marksEnabled`）——
+ * 关掉后右下角的防伪码与品牌角标**都不显示**；两个分开关移进对话框里独立控制。
  * 水印锚点高于画面 3/4 时副行转橙提示（指纹采样区是上部 62.5%，水印压进来会污染）。
  */
 @Composable
 private fun AntiFakeRow(
     enabled: Boolean,
+    antiFakeOn: Boolean,
     manualCode: String,
     badgeEnabled: Boolean,
     watermarkTooHigh: Boolean,
@@ -877,16 +980,22 @@ private fun AntiFakeRow(
                 Text(I18n.t("防伪码&品牌"), fontWeight = FontWeight.Medium)
                 Text(
                     when {
-                        enabled && manualCode.isNotBlank() -> I18n.t("手动：{c}").replace("{c}", manualCode)
-                        enabled && watermarkTooHigh -> I18n.t("水印位置过高，防伪校验会失真")
-                        enabled -> I18n.t("自动：按画面内容计算")
-                        // 防伪码关但角标开着：说明右下角仍有东西，别让用户以为整块没启用
+                        !enabled -> I18n.t("未启用")
+                        antiFakeOn && manualCode.isNotBlank() ->
+                            I18n.t("手动：{c}").replace("{c}", manualCode)
+                        antiFakeOn && watermarkTooHigh -> I18n.t("水印位置过高，防伪校验会失真")
+                        antiFakeOn && badgeEnabled -> I18n.t("防伪码 + 品牌角标")
+                        antiFakeOn -> I18n.t("仅防伪码（自动：按画面内容计算）")
+                        // 总开关开着但防伪码关、角标开：说明右下角仍有东西
                         badgeEnabled -> I18n.t("仅品牌角标")
-                        else -> I18n.t("未启用")
+                        else -> I18n.t("两项都已关闭")
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (enabled && watermarkTooHigh && manualCode.isBlank()) Color(0xFFFFB300)
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (enabled && antiFakeOn && watermarkTooHigh && manualCode.isBlank()) {
+                        Color(0xFFFFB300)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -905,6 +1014,7 @@ private fun AntiFakeRow(
 @Composable
 private fun AntiFakeDialog(
     manualCode: String,
+    antiFakeOn: Boolean,
     badgeEnabled: Boolean,
     badgeFile: String,
     badgeLine1: String,
@@ -913,6 +1023,7 @@ private fun AntiFakeDialog(
     badgeScale: Float,
     onConfirm: (String) -> Unit,
     onAutoGenerate: () -> Unit,
+    onAntiFakeEnabledChange: (Boolean) -> Unit,
     onBadgeEnabledChange: (Boolean) -> Unit,
     onPickBadge: (android.net.Uri) -> Unit,
     onResetBadge: () -> Unit,
@@ -979,18 +1090,36 @@ private fun AntiFakeDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // ---------- 上段：防伪码 ----------
-                Text(I18n.t("防伪码"), fontWeight = FontWeight.Medium)
+                // ---------- 上段：防伪码（v0.6.57 用户指定版式） ----------
+                // 【开关】防伪码  ← 分开关，与总开关独立
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Switch(checked = antiFakeOn, onCheckedChange = onAntiFakeEnabledChange)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        I18n.t("防伪码"),
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                // 【input】提示文字缩短为「防伪码」（用户 2026-12-05 明确）
                 OutlinedTextField(
                     value = text,
                     onValueChange = {
                         text = com.engcamera.util.AntiCounterfeit.sanitizeInput(it)
                     },
-                    label = { Text(I18n.t("防伪码内容（14 位大写字母+数字，留空=自动）")) },
+                    label = { Text(I18n.t("防伪码")) },
+                    placeholder = { Text(I18n.t("留空 = 按画面内容自动生成")) },
                     singleLine = true,
+                    enabled = antiFakeOn,
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                // （介绍文字）格式说明合并到这一段（用户：关于格式的介绍放下面那段话里）
                 Text(
-                    I18n.t("手动填写的码不参与内容校验，只影响图上显示的文字"),
+                    I18n.t("14 位大写字母+数字，留空=按画面内容自动生成；手动填写的码不参与内容校验，只影响图上显示的文字。"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -999,19 +1128,48 @@ private fun AntiFakeDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // 【分割线】
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                // ---------- 下段：品牌角标 ----------
-                Text(I18n.t("品牌角标（右下角，可导入图片替换）"), fontWeight = FontWeight.Medium)
-                // 按钮行：**强制单行不换行**（用户明确要求），元素超宽时压缩。
-                // 顺序（v0.6.42 用户需求 2026-11-23）：开关 → 编辑文字 → 选择图片 → 重置；
-                // 选了图片时「编辑文字」隐藏（此时图片整块替代文字，改文字没有可看的效果），
-                // 变成：开关 → 选择图片 → 重置。
+                // ---------- 下段：品牌角标（v0.6.57 用户指定版式） ----------
+                // 【开关】品牌角标  ← 分开关
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Switch(checked = badgeEnabled, onCheckedChange = onBadgeEnabledChange)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        I18n.t("品牌角标"),
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                // （介绍和状态文字）
+                Text(
+                    I18n.t("右下角角标，可导入图片替换"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    when {
+                        !badgeEnabled -> I18n.t("未启用")
+                        badgeFile.isNotBlank() -> I18n.t("已使用自定义图片")
+                        badgeLine1.isNotBlank() || badgeLine2.isNotBlank() || badgePill.isNotBlank() ->
+                            I18n.t("已使用自定义文字")
+                        else -> I18n.t("使用默认角标")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // 【功能按钮和组件】按钮行：**强制单行不换行**（用户明确要求），元素超宽时压缩。
+                // 顺序（v0.6.42 用户需求 2026-11-23）：编辑文字 → 选择图片 → 重置；
+                // 选了图片时「编辑文字」隐藏（此时图片整块替代文字，改文字没有可看的效果）。
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Switch(checked = badgeEnabled, onCheckedChange = onBadgeEnabledChange)
                     // 编辑文字（带展开 V 标）：仅未使用自定义图片时出现
                     if (badgeFile.isBlank()) {
                         TextButton(
@@ -1080,18 +1238,6 @@ private fun AntiFakeDialog(
                         )
                     }
                 }
-                Text(
-                    when {
-                        // 开关关闭 = 右下角什么都不画（v0.6.42 用户明确：关掉后文字角标也不显示）
-                        !badgeEnabled -> I18n.t("未启用")
-                        badgeFile.isNotBlank() -> I18n.t("已使用自定义图片")
-                        badgeLine1.isNotBlank() || badgeLine2.isNotBlank() || badgePill.isNotBlank() ->
-                            I18n.t("已使用自定义文字")
-                        else -> I18n.t("使用默认角标")
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 // 角标大小拉杆（v0.6.40，用户需求 2026-11-22）：只有导入了自定义图片才出现——
                 // 文字角标的大小由版面反解（撑满固定宽度），调它没有意义
                 if (badgeFile.isNotBlank()) {
@@ -1490,8 +1636,10 @@ private fun EditFieldDialog(
     onResetLogo: () -> Unit,
     onLogoSizeChange: (Float) -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (label: String, value: String, isTitle: Boolean) -> Unit,
-    onConfirmAndSave: (label: String, value: String, isTitle: Boolean) -> Unit,
+    // v0.6.59（用户需求 2026-12-06）：提交时把"选中的搜索地点"一并带出，
+    // 由上层写回字段（pickedAddress），下次打开对话框层级开关仍作用于该地址
+    onConfirm: (label: String, value: String, isTitle: Boolean, picked: AddressParts?) -> Unit,
+    onConfirmAndSave: (label: String, value: String, isTitle: Boolean, picked: AddressParts?) -> Unit,
     /** 重置/清空（时间/位置/天气回自动、计数回 1）：不自动打开字段开关 */
     onResetField: (label: String, value: String, isTitle: Boolean) -> Unit,
 ) {
@@ -1548,6 +1696,16 @@ private fun EditFieldDialog(
      * 提交时写空 = 继续跟随自动定位，水印就是输入框里看到的内容。
      */
     var autoFilled by remember(field.id) { mutableStateOf(false) }
+    /**
+     * 用户从「搜索位置」里选中的地点（v0.6.57 引入；v0.6.59 改为**跟着字段落盘**）。
+     *
+     * 用户实测（2026-12-06）：选中搜索地址后关掉对话框，再打开去开「区」这一层，
+     * 位置又变回真实定位的 a省b市c区——因为 pickedParts 只是对话框本地状态，
+     * 关闭即丢。现在初值取 `field.pickedAddress`，提交时一并写回字段。
+     */
+    var pickedParts by remember(field.id) {
+        mutableStateOf(field.pickedAddress)
+    }
     /** 用户输入（打字、点历史记录）：进入自定义 */
     fun markUserEdit(t: String) {
         setValueText(t)
@@ -1592,8 +1750,14 @@ private fun EditFieldDialog(
     var followWeather by remember(field.id) { mutableStateOf(false) }
     // 时间格式选择器弹出状态（v0.6.18）
     var showTimeFormatPicker by remember(field.id) { mutableStateOf(false) }
+    // 时间选择器（v0.6.55，用户需求 2026-12-04）：自绘日历 → 滚轮时间两步
+    var showDateTimePicker by remember(field.id) { mutableStateOf(false) }
+    // 位置搜索弹窗（v0.6.55，用户需求 2026-12-04）
+    var showLocationSearch by remember(field.id) { mutableStateOf(false) }
     LaunchedEffect(followLocation, autoLocation) {
         if (followLocation) {
+            // 刷新定位 = 回到跟随实时定位：丢弃之前选中的搜索地点（v0.6.57）
+            pickedParts = null
             // 刷新后回填也用"开关处理后的地址"（与预填同源），不能回填完整原文——
             // 否则用户关掉的层级会在刷新后又冒出来
             val shown = assembledLocation(
@@ -1716,10 +1880,49 @@ private fun EditFieldDialog(
                         onSizeChange = onLogoSizeChange,
                     )
                 } else {
-                    OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text(I18n.t("标签")) }, singleLine = true)
+                    // 标签行（v0.6.55，用户需求 2026-12-04）：时间/位置字段的选择按钮
+                    // 放在**标签 input 自己的 trailingIcon 槽位**里。
+                    //
+                    // v0.6.56（用户反馈 2026-12-05「没有和 input 对齐，要和输入框边框线上边
+                    // 对齐而不是和上方的提示文字对齐」）：之前在 Row 里并排放一个 56dp 方块，
+                    // 与 OutlinedTextField 一起垂直居中——但 M3 的浮动 label 画在**边框线上**，
+                    // 而边框线在 56dp 布局盒顶部往下约 8dp 处，所以方块看着与 label 文字齐平、
+                    // 比边框高出一截。trailingIcon 槽位由 M3 自己摆在边框盒内部并垂直居中，
+                    // 天然与边框上边对齐，不用任何魔法数字。
+                    OutlinedTextField(
+                        value = label,
+                        onValueChange = { label = it },
+                        label = { Text(I18n.t("标签")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        trailingIcon = when {
+                            isDateTime -> {{
+                                FieldPickerButton(
+                                    icon = Icons.Default.Schedule,
+                                    desc = I18n.t("选择时间"),
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        keyboard?.hide()
+                                        showDateTimePicker = true
+                                    },
+                                )
+                            }}
+                            isLocation -> {{
+                                FieldPickerButton(
+                                    icon = Icons.Default.Search,
+                                    desc = I18n.t("搜索位置"),
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        keyboard?.hide()
+                                        showLocationSearch = true
+                                    },
+                                )
+                            }}
+                            else -> null
+                        },
+                    )
                 }
-                // 时间字段（v0.6.52，用户需求 2026-12-03）：输入框收短，右侧跟一个方形
-                // 编辑按钮，点开走系统的日期/时间选择器；提示文字不再写「留空 = …」
+                // 时间字段：内容 input 恢复整宽（v0.6.55：选择按钮已移到标签行）
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1735,6 +1938,8 @@ private fun EditFieldDialog(
                             // 真正动过 input 才算自定义（见 inputEdited 注释）
                             inputEdited = true
                             autoFilled = false
+                            // 手动改内容 = 不再对应任何搜索地点，层级开关回到实时 GPS
+                            pickedParts = null
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -1758,43 +1963,6 @@ private fun EditFieldDialog(
                             KeyboardOptions.Default
                         },
                     )
-                    if (isDateTime) {
-                        Spacer(Modifier.width(8.dp))
-                        // 方形编辑按钮：点开时间选择器（宽高与输入框同高，视觉上成一组）
-                        Box(
-                            Modifier
-                                .size(56.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                                    RoundedCornerShape(12.dp),
-                                )
-                                .clickable {
-                                    focusManager.clearFocus()
-                                    keyboard?.hide()
-                                    // 初值 = 输入框里能解析出的时刻，否则当前时间
-                                    showDateTimePicker(
-                                        context = dialogContext,
-                                        initial = com.engcamera.util.TimeFormat
-                                            .parseToDate(value) ?: java.util.Date(),
-                                        pattern = timeFormat,
-                                    ) { text ->
-                                        // 选完即视为用户输入（进入自定义），与打字同语义
-                                        markUserEdit(text)
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.Default.Edit,
-                                contentDescription = I18n.t("选择时间"),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                    }
                 }
                 // 时间格式选择器（v0.6.18，用户需求 2026-11-09）：紧贴时间输入框下方。
                 // 只对"时间整串渲染"的模板显示——打卡/巡逻等固定版式模板改了也不生效，隐藏
@@ -1911,11 +2079,18 @@ private fun EditFieldDialog(
                         order = addressOrder,
                         hidden = addressHidden,
                         showCoords = showLatLngOn,
-                        addressParts = addressParts,
+                        // v0.6.57：选中过搜索地点就用**那个地点**的层级做预览/重拼，
+                        // 否则开关一改就跳回实时 GPS 地址（用户实测 2026-12-05）
+                        addressParts = pickedParts ?: addressParts,
                         onOrderChange = onAddressOrderChange,
                         onHiddenChange = onAddressHiddenChange,
                         onShowCoordsChange = onLatLngChange,
-                        onAssembledChange = { t -> applyAutoText(t) },
+                        // v0.6.57：选中过搜索地点时，层级开关的重拼结果必须**锁成用户值**
+                        // （markUserEdit）——否则走 applyAutoText 会把自定义清掉，提交时
+                        // 变空又回落到实时 GPS 位置，等于白选
+                        onAssembledChange = { t ->
+                            if (pickedParts != null) markUserEdit(t) else applyAutoText(t)
+                        },
                     )
                 }
                 // 历史记录快速填充（按标签，最近在前）：最多显示 5 行可上下滚动，右侧滚动条
@@ -2004,7 +2179,7 @@ private fun EditFieldDialog(
                         saveAndBackAfterFreeze = false
                         confirmTimeFreeze = true
                     } else {
-                        onConfirm(label, effectiveValue(), isTitle)
+                        onConfirm(label, effectiveValue(), isTitle, pickedParts)
                     }
                 }
                 // 确定并保存：保存字段后直接回相机拍照页，便于快速拍下一张
@@ -2013,12 +2188,44 @@ private fun EditFieldDialog(
                         saveAndBackAfterFreeze = true
                         confirmTimeFreeze = true
                     } else {
-                        onConfirmAndSave(label, effectiveValue(), isTitle)
+                        onConfirmAndSave(label, effectiveValue(), isTitle, pickedParts)
                     }
                 }
             }
         },
     )
+
+    // 时间选择器（v0.6.55，用户需求 2026-12-04）：日历点日期 → 自动进下一步滚轮选时间。
+    // 替代原来系统 DatePickerDialog + TimePickerDialog 的两连弹（用户反馈「圆圈选时间很拖沓」）。
+    if (showDateTimePicker) {
+        DateTimeWheelDialog(
+            initial = com.engcamera.util.TimeFormat.parseToDate(value) ?: java.util.Date(),
+            pattern = timeFormat,
+            onDismiss = { showDateTimePicker = false },
+            onConfirm = { text ->
+                // 选完即视为用户输入（进入自定义），与打字同语义
+                markUserEdit(text)
+                showDateTimePicker = false
+            },
+        )
+    }
+
+    // 位置搜索（v0.6.55，用户需求 2026-12-04）：搜索服务结果按城市分组、由近到远；
+    // 输入为空时展示搜索历史（可逐条删除）
+    if (showLocationSearch) {
+        LocationSearchDialog(
+            onDismiss = { showLocationSearch = false },
+            onPick = { r ->
+                // 用户主动挑选搜索结果 = 自定义（与打字同语义）。
+                // v0.6.57：同时记住这个地点的结构化 parts——之后改地址层级开关，
+                // 重拼的是**它**，不是实时 GPS 位置（用户实测 2026-12-05）。
+                // 历史记录只有纯文本、没有 parts（空结构），此时清掉，退回实时定位
+                pickedParts = r.parts.takeIf { it.hasStructured() }
+                markUserEdit(r.text)
+                showLocationSearch = false
+            },
+        )
+    }
 
     // 时间格式选择（v0.6.18）：选中即时写入（预览立即可见），不阻塞字段本身的确定/取消
     if (showTimeFormatPicker) {
@@ -2051,9 +2258,9 @@ private fun EditFieldDialog(
                     confirmTimeFreeze = false
                     if (saveAndBackAfterFreeze) {
                         saveAndBackAfterFreeze = false
-                        onConfirmAndSave(label, effectiveValue(), isTitle)
+                        onConfirmAndSave(label, effectiveValue(), isTitle, pickedParts)
                     } else {
-                        onConfirm(label, effectiveValue(), isTitle)
+                        onConfirm(label, effectiveValue(), isTitle, pickedParts)
                     }
                 }) { Text(I18n.t("确定定格")) }
             },
@@ -2122,12 +2329,30 @@ private fun AddressOptionsSection(
         .let { keys -> keys + AddressParts.ALL_KEYS.filterNot { it in keys } }
     val hiddenSet = parseAddressKeys(hidden).toSet()
 
+    /**
+     * 拼装用的地址（v0.6.61 修复，用户反馈 2026-12-06）。
+     *
+     * 用户实测：选中搜索地点（e省d市）后再打开「区」这一层，地址又跳回真实定位的
+     * a省b市c区。实测日志证明 [preview] 拿到的 parts 是**首次组合时的空值**：
+     * `preview() parts=// structured=false`，而同帧 AOS 的参数已是选中地点。
+     *
+     * 根因：`preview` 是局部函数，通过 `rememberUpdatedState(::preview)` 传给手势闭包时，
+     * 函数引用被记忆化，闭包里钉死的仍是首次组合那份 `addressParts`。开关状态
+     * （hidden/order 这些**值**）走 rememberUpdatedState 是正常的，只有函数引用不行。
+     *
+     * 修法：preview 自己从 State 里读最新 parts，任何时刻调用都拿到当前地点。
+     * 同理 [onAssembledChange] 也走 State——整条 preview 链路都不再依赖"函数引用是否够新"。
+     */
+    val currentAddressParts by rememberUpdatedState(addressParts)
+    val currentOnAssembledChange by rememberUpdatedState(onAssembledChange)
+
     /** 把当前选项应用到输入框（改开关要实时看到结果） */
     fun preview(orderedNow: List<String>, hiddenNow: Set<String>, coordsOn: Boolean) {
-        if (!addressParts.hasStructured() && !addressParts.hasCoords()) return
-        onAssembledChange(
+        val parts = currentAddressParts
+        if (!parts.hasStructured() && !parts.hasCoords()) return
+        currentOnAssembledChange(
             assembleAddress(
-                parts = addressParts,
+                parts = parts,
                 order = orderedNow.joinToString(","),
                 hidden = hiddenNow.joinToString(","),
                 showCoords = coordsOn,
@@ -2435,50 +2660,363 @@ private fun AddressChip(
 }
 
 /**
- * 时间选择器（v0.6.52，用户需求 2026-12-03）：输入框右侧方形按钮呼出。
+ * 字段选择按钮（v0.6.55，用户需求 2026-12-04）：标签 input 右侧的方形图标按钮。
  *
- * 先选日期、再选时分，两级都用系统原生对话框——它们自带界面语言的本地化与
- * 深浅色适配，比自绘两套（日期+钟面）省事且不会跟系统风格打架。
- * 选完按当前时间格式串回填输入框（[TimeFormat.format]），用户改格式后重选仍是新格式。
+ * v0.6.56：改为放进 OutlinedTextField 的 trailingIcon 槽位——槽位宽 48dp（M3 默认
+ * trailingIcon 的最小交互尺寸），所以按钮取 40dp 方形、8dp 圆角，正好落在输入框
+ * 边框盒内部并垂直居中，与边框上边对齐（不再与浮动 label 文字对齐）。
+ * 时间字段用 [Icons.Default.Schedule]（时钟），位置字段用 [Icons.Default.Search]。
  */
-private fun showDateTimePicker(
-    context: android.content.Context,
+@Composable
+private fun FieldPickerButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    desc: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .padding(end = 4.dp)
+            .size(40.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(
+                1.dp,
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                RoundedCornerShape(8.dp),
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = desc,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+/**
+ * 时间选择器（v0.6.55，用户需求 2026-12-04；参考钉钉表单的选择逻辑）。
+ *
+ * 两步：
+ * 1. **日历**：自绘月视图，点某一天就立刻确定日期并自动进入第二步（不再需要
+ *    「确定」再弹第二个系统对话框）
+ * 2. **滚轮**：时 / 分 两个滚轮（SnapFlingBehavior 吸附），比系统钟面转圈快得多
+ *
+ * 底部「上一步」可退回日历改日期；「确定」按当前时间格式串回填输入框。
+ * 系统原生 DatePickerDialog/TimePickerDialog 不再使用——用户明确嫌钟面拖沓。
+ */
+@Composable
+private fun DateTimeWheelDialog(
     initial: java.util.Date,
     pattern: String,
-    onPicked: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
 ) {
-    val cal = java.util.Calendar.getInstance().apply { time = initial }
-    val y = cal.get(java.util.Calendar.YEAR)
-    val mo = cal.get(java.util.Calendar.MONTH)
-    val d = cal.get(java.util.Calendar.DAY_OF_MONTH)
+    val initCal = remember { java.util.Calendar.getInstance().apply { time = initial } }
+    // step: 0=日历 1=滚轮
+    var step by remember { mutableIntStateOf(0) }
+    var year by remember { mutableIntStateOf(initCal.get(java.util.Calendar.YEAR)) }
+    var month by remember { mutableIntStateOf(initCal.get(java.util.Calendar.MONTH)) } // 0-based
+    var day by remember { mutableIntStateOf(initCal.get(java.util.Calendar.DAY_OF_MONTH)) }
+    var hour by remember { mutableIntStateOf(initCal.get(java.util.Calendar.HOUR_OF_DAY)) }
+    var minute by remember { mutableIntStateOf(initCal.get(java.util.Calendar.MINUTE)) }
+    // 秒（v0.6.56，用户需求 2026-12-05）：默认格式含 ss，之前只能选到分、秒恒 00
+    var second by remember { mutableIntStateOf(initCal.get(java.util.Calendar.SECOND)) }
 
-    android.app.DatePickerDialog(
-        context,
-        { _, year, month, day ->
-            // 日期定完再问时分；用户取消时分就整体放弃（不半途写入一个 00:00）
-            android.app.TimePickerDialog(
-                context,
-                { _, hour, minute ->
-                    val picked = java.util.Calendar.getInstance().apply {
-                        set(year, month, day, hour, minute, 0)
-                        set(java.util.Calendar.MILLISECOND, 0)
-                    }
-                    onPicked(
-                        com.engcamera.util.TimeFormat.format(
-                            pattern,
-                            picked.time,
-                        ),
-                    )
-                },
-                cal.get(java.util.Calendar.HOUR_OF_DAY),
-                cal.get(java.util.Calendar.MINUTE),
-                // 24 小时制：水印时间格式默认就是 HH:mm，跟系统设置无关更好预期
-                true,
-            ).show()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(if (step == 0) I18n.t("选择日期") else I18n.t("选择时间"))
         },
-        y, mo, d,
-    ).show()
+        text = {
+            Column {
+                if (step == 0) {
+                    CalendarMonthView(
+                        year = year,
+                        month = month,
+                        selectedDay = day,
+                        onPrevMonth = {
+                            if (month == 0) { year--; month = 11 } else month--
+                        },
+                        onNextMonth = {
+                            if (month == 11) { year++; month = 0 } else month++
+                        },
+                        onPickDay = { d ->
+                            day = d
+                            // 点日期即自动进入下一步（用户明确要求，省掉一次确认）
+                            step = 1
+                        },
+                    )
+                } else {
+                    Text(
+                        I18n.t("已选 {d}").replace("{d}", "%d-%02d-%02d".format(year, month + 1, day)),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TimeWheelPicker(
+                        hour = hour,
+                        minute = minute,
+                        second = second,
+                        onHourChange = { hour = it },
+                        onMinuteChange = { minute = it },
+                        onSecondChange = { second = it },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (step == 1) {
+                    TextButton(onClick = { step = 0 }) { Text(I18n.t("上一步")) }
+                }
+                TextButton(onClick = onDismiss) { Text(I18n.t("取消")) }
+                if (step == 1) {
+                    TextButton(onClick = {
+                        val picked = java.util.Calendar.getInstance().apply {
+                            set(year, month, day, hour, minute, second)
+                            set(java.util.Calendar.MILLISECOND, 0)
+                        }
+                        onConfirm(com.engcamera.util.TimeFormat.format(pattern, picked.time))
+                    }) { Text(I18n.t("确定")) }
+                }
+            }
+        },
+    )
 }
+
+/** 自绘月历：7 列网格 + 上/下月切换；选中日高亮，今天带描边 */
+@Composable
+private fun CalendarMonthView(
+    year: Int,
+    month: Int,
+    selectedDay: Int,
+    onPrevMonth: () -> Unit,
+    onNextMonth: () -> Unit,
+    onPickDay: (Int) -> Unit,
+) {
+    val cal = remember(year, month) {
+        java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.YEAR, year)
+            set(java.util.Calendar.MONTH, month)
+            set(java.util.Calendar.DAY_OF_MONTH, 1)
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+    }
+    val daysInMonth = cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
+    // 周一为一周起点（中文习惯），Calendar.DAY_OF_WEEK 周日=1 → 转成 0..6（周一=0）
+    val firstDow = (cal.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7
+    val todayCal = remember {
+        java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+    }
+    val isCurrentMonth = todayCal.get(java.util.Calendar.YEAR) == year &&
+        todayCal.get(java.util.Calendar.MONTH) == month
+    val todayDay = todayCal.get(java.util.Calendar.DAY_OF_MONTH)
+
+    Column {
+        // 月份切换行
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onPrevMonth) {
+                Icon(Icons.Default.KeyboardArrowLeft, contentDescription = I18n.t("上个月"))
+            }
+            Text(
+                I18n.t("{y}年{m}月").replace("{y}", "$year").replace("{m}", "${month + 1}"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onNextMonth) {
+                Icon(Icons.Default.KeyboardArrowRight, contentDescription = I18n.t("下个月"))
+            }
+        }
+        // 星期表头（周一起）
+        Row(Modifier.fillMaxWidth()) {
+            listOf("一", "二", "三", "四", "五", "六", "日").forEach { w ->
+                Text(
+                    I18n.t("周{w}").replace("{w}", w),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        // 日期格：每行 7 个
+        val cells = firstDow + daysInMonth
+        val rows = (cells + 6) / 7
+        for (r in 0 until rows) {
+            Row(Modifier.fillMaxWidth()) {
+                for (c in 0..6) {
+                    val idx = r * 7 + c
+                    val dayNum = idx - firstDow + 1
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(40.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (dayNum in 1..daysInMonth) {
+                            val isSelected = dayNum == selectedDay
+                            val isToday = isCurrentMonth && dayNum == todayDay
+                            Box(
+                                Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    )
+                                    .border(
+                                        if (isToday && !isSelected) 1.dp else 0.dp,
+                                        if (isToday && !isSelected) MaterialTheme.colorScheme.primary
+                                        else Color.Transparent,
+                                        CircleShape,
+                                    )
+                                    .clickable { onPickDay(dayNum) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "$dayNum",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = when {
+                                        isSelected -> MaterialTheme.colorScheme.onPrimary
+                                        isToday -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    },
+                                    fontWeight = if (isSelected || isToday) FontWeight.Medium
+                                    else FontWeight.Normal,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 时/分/秒滚轮（v0.6.55；v0.6.56 加秒）：三列 LazyColumn + SnapFlingBehavior，
+ * 中间一条高亮带指示当前值。
+ *
+ * 用 LazyColumn 而不是 `NumberPicker`/`Slider`：滚轮是用户明确点名的交互（「参考钉钉」），
+ * 且吸附式滚动比钟面拖拽省事。contentPadding 上下各留 2 格，首尾项也能滚到正中。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TimeWheelPicker(
+    hour: Int,
+    minute: Int,
+    second: Int,
+    onHourChange: (Int) -> Unit,
+    onMinuteChange: (Int) -> Unit,
+    onSecondChange: (Int) -> Unit,
+) {
+    val itemHeight = 40.dp
+    val visibleCount = 5
+    val pickerHeight = itemHeight * visibleCount
+
+    @Composable
+    fun wheel(count: Int, current: Int, onChange: (Int) -> Unit) {
+        val listState = rememberLazyListState()
+        val fling = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(listState)
+        // 用 contentPadding 上下各留 2 格（= (5-1)/2）把首尾项也顶到正中——
+        // 比"首尾垫空 item"干净：列表索引 == 数值，吸附后 firstVisibleItemIndex
+        // 就是正中的那个值，不用再做 ±pad 换算（v0.6.55）
+        val pad = visibleCount / 2
+        LaunchedEffect(current) {
+            if (listState.firstVisibleItemIndex != current && !listState.isScrollInProgress) {
+                listState.scrollToItem(current)
+            }
+        }
+        LaunchedEffect(listState) {
+            snapshotFlow { listState.firstVisibleItemIndex }
+                .collect { idx ->
+                    val v = idx.coerceIn(0, count - 1)
+                    if (v != current) onChange(v)
+                }
+        }
+        Box(
+            Modifier
+                .height(pickerHeight)
+                // 三列滚轮（时:分:秒）宽度收窄到 56dp，否则 72×3 + 分隔符超出对话框
+                .width(56.dp),
+        ) {
+            // 中间高亮带
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .height(itemHeight)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+            )
+            LazyColumn(
+                state = listState,
+                flingBehavior = fling,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    vertical = itemHeight * pad,
+                ),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(count) { v ->
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(itemHeight),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "%02d".format(v),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (v == current) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (v == current) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        wheel(24, hour, onHourChange)
+        Text(
+            ":",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+        wheel(60, minute, onMinuteChange)
+        Text(
+            ":",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+        wheel(60, second, onSecondChange)
+    }
+}
+
 
 /** 「时间格式」入口行（v0.6.18，用户需求 2026-11-09）：时间输入框正下方，点开格式选择器 */
 @Composable

@@ -101,6 +101,12 @@ class LocationSource(private val context: Context) {
     val addressParts: StateFlow<AddressParts> = _addressParts.asStateFlow()
 
     /**
+     * 当前已知坐标（v0.6.55，位置搜索用）：位置搜索弹窗按「由近到远」给结果排序，
+     * 需要拿当前位置当参照。0,0 = 还没有任何定位（此时搜索按原始相关度排序）。
+     */
+    fun currentCoords(): Pair<Double, Double> = cachedLat to cachedLon
+
+    /**
      * 系统「定位」总开关是否关闭（v0.6.14 用户反馈"已授权定位却拿不到定位"）：
      * 权限与定位开关是两件事，关开关时融合定位的 Task 会以失败返回（此前被静默丢弃），
      * 界面据此给用户可点击跳系统设置的提示。

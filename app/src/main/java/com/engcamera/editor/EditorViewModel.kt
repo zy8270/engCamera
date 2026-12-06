@@ -159,6 +159,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
 
     fun setAntiFake(on: Boolean) = repo.update { it.copy(antiFake = on) }
 
+    /**
+     * 右下角标记总开关（v0.6.57，用户需求 2026-12-05）：关掉后防伪码与品牌角标都不显示。
+     * 字段列表里那一行左侧的开关绑它（行内不再直接绑 antiFake）。
+     */
+    fun setMarksEnabled(on: Boolean) = repo.update { it.copy(marksEnabled = on) }
+
     /** 手动防伪码（空=回到自动按画面内容计算）；只留字母数字、转大写、截 14 位 */
     fun setAntiFakeCode(code: String) = repo.update {
         it.copy(antiFakeCode = com.engcamera.util.AntiCounterfeit.sanitizeInput(code))
@@ -373,6 +379,33 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
     /** 刷新定位：仅刷新定位数据源（自动值随流更新），不写入字段；提交由对话框"确定"负责 */
     fun refreshLocation() = container.locationSource.refreshNow()
 
+    // ---------- 位置搜索（v0.6.55，用户需求 2026-12-04） ----------
+
+    /** 搜索历史（最近选中地点，新在前，最多 20 条） */
+    val placeSearchHistory: StateFlow<List<String>> = repo.placeSearchHistory
+
+    /** 当前坐标（0,0 = 无定位）：搜索结果按距离排序用 */
+    fun currentCoords(): Pair<Double, Double> = container.locationSource.currentCoords()
+
+    /** 搜索地点（Photon api）：优先本地附近，按用户地址层级设置拼装展示文本 */
+    suspend fun searchPlace(query: String): List<com.engcamera.util.PlaceSearch.Result> =
+        com.engcamera.util.PlaceSearch.search(
+            query = query,
+            near = currentCoords(),
+            style = repo.state.value.style,
+        )
+
+    /** 当前位置附近推荐（弹窗打开时的默认列表，v0.6.56） */
+    suspend fun nearbyPlaces(): List<com.engcamera.util.PlaceSearch.Result> =
+        com.engcamera.util.PlaceSearch.nearby(
+            near = currentCoords(),
+            style = repo.state.value.style,
+        )
+
+    fun rememberPlaceSearch(text: String) = repo.rememberPlaceSearch(text)
+
+    fun removePlaceSearch(text: String) = repo.removePlaceSearch(text)
+
     fun setEnabled(id: String, enabled: Boolean) = repo.update { s ->
         s.copy(fields = s.fields.map { if (it.id == id) it.copy(enabled = enabled) else it })
     }
@@ -400,7 +433,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
      * 编辑字段内容（用户需求 2026-11-04：主动编辑即自动打开该字段开关）。
      * enable=true 时无条件打开；「重置」传 false 保持原开关状态（清空自动值不算主动编辑）。
      */
-    fun updateField(id: String, label: String, value: String, isTitle: Boolean, enable: Boolean = true) {
+    fun updateField(
+        id: String,
+        label: String,
+        value: String,
+        isTitle: Boolean,
+        enable: Boolean = true,
+        // v0.6.59（用户需求 2026-12-06）：位置字段选中的搜索地点要跟着字段一起落盘，
+        // 这样"改层级开关作用于选中地址"在下次打开对话框时依然成立
+        pickedAddress: com.engcamera.data.AddressParts? = null,
+    ) {
         repo.update { s ->
             s.copy(
                 fields = s.fields.map {
@@ -408,6 +450,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
                         it.copy(
                             label = label, value = value, isTitle = isTitle,
                             enabled = if (enable) true else it.enabled,
+                            pickedAddress = pickedAddress,
                         )
                     } else {
                         it

@@ -58,7 +58,9 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Grid3x3
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.NorthEast
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
@@ -97,6 +99,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -183,7 +186,9 @@ private val CapsuleHeight = 38.dp
 @Composable
 fun CameraScreen(
     onOpenGallery: () -> Unit,
-    onOpenEditor: () -> Unit,
+    // v0.6.58：水印编辑器改为**本页内嵌面板**（不再导航到独立页面），
+    // 这个回调保留只为调用方签名兼容，当前未使用。
+    onOpenEditor: () -> Unit = {},
 ) {
     val vm: CameraViewModel = viewModel()
     val context = LocalContext.current
@@ -381,6 +386,75 @@ fun CameraScreen(
         } else {
             var showSettings by remember { mutableStateOf(false) }
             var showProjectGroups by remember { mutableStateOf(false) }
+            // ---------- 主页左右滑动（v0.6.55，用户需求 2026-12-04） ----------
+            // 下半区（快门那一带的黑色 UI）往左滑 = 跟手拉出设置抽屉；往右滑 = 跟手
+            // 拉出水印编辑器（从屏幕左缘滑入，不再是凭空闪现）。
+            //
+            // 抽屉用 Animatable 的浮点进度实现"真跟手"：拖动期 snapTo、松手 animateTo。
+            // 进度**只在 graphicsLayer 的绘制阶段读取**（以 lambda 形式传下去），拖动时
+            // 不触发抽屉内容重组——0.8 屏宽的大列表每帧重组会很卡。
+            val drawerFraction = remember { androidx.compose.animation.core.Animatable(1f) }
+            val swipeScope = rememberCoroutineScope()
+            // 抽屉是否已挂载（拖动开始即挂上，完全收起后再摘掉）
+            var drawerMounted by remember { mutableStateOf(false) }
+            // ---------- 水印编辑器改为**页内真实面板**（v0.6.58，用户需求 2026-12-05） ----------
+            // 用户："往右划出来是啥，那看到的就是什么，所见即所得" + "往左滑收起时应该
+            // 直接看到主界面，现在是一片黑"。
+            //
+            // 之前的做法是拖出来一块**预览面板**、松手才导航进真正的编辑器页；导航后
+            // 相机页被销毁，编辑器背后什么都没有 → 左滑收起时是黑的。现在编辑器直接
+            // 内嵌在本页（`EditorScreen(embedded = true)`），跟手滑入/滑出：
+            // - 相机页始终活着 → 面板滑出时看到的就是实时主界面
+            // - 拖动时看到的就是真编辑器（不是示意预览）
+            // editorFraction：0 = 完全展开、1 = 完全收在屏幕左侧之外。
+            val editorFraction = remember { androidx.compose.animation.core.Animatable(1f) }
+            // 面板是否已挂载（拖动开始即挂上，完全收起后摘掉——编辑器很重，不常驻）
+            var editorMounted by remember { mutableStateOf(false) }
+            var showEditor by remember { mutableStateOf(false) }
+            // 相机被"编辑器停留"挂起（v0.6.61）：与确认/标注那条挂起通道互斥，
+            // 见下方 editorIdle 的 LaunchedEffect
+            var editorPausedCamera by remember { mutableStateOf(false) }
+            // 相机重新拉起期间顶住取景器的冻结帧（v0.6.61）：从编辑器返回的那一刻
+            // 相机还没出帧，直接露 PreviewView 会黑一下。**存副本**而不是直接引用
+            // EditorBackdrop.frame——那一份会被下一次截帧回收，绘制期踩到 recycled bitmap
+            var frozenFrame by remember { mutableStateOf<Bitmap?>(null) }
+            // 手势闭包里读最新值（pointerInput 的 key 里不含它们，直接捕获会停旧值）
+            val showSettingsCur by rememberUpdatedState(showSettings)
+            val drawerMountedCur by rememberUpdatedState(drawerMounted)
+            // 统一的"收起抽屉"动作：右上角齿轮进入的（showSettings=true）与左滑拉出的
+            // （drawerMounted=true 但 showSettings 仍 false）都要能收起——只翻 showSettings
+            // 会让拖出来的抽屉卡在半开位置（v0.6.55 自查发现的坑）。
+            // 齿轮进入的情况交给下面的 LaunchedEffect(showSettings=false) 收敛；
+            // 拖出来的情况 LaunchedEffect 不会被触发（showSettings 本来就是 false），
+            // 所以这里显式跑一段收尾动画。
+            val closeDrawer: () -> Unit = {
+                val gearOpened = showSettings
+                showSettings = false
+                if (!gearOpened) {
+                    swipeScope.launch {
+                        drawerFraction.animateTo(
+                            1f,
+                            androidx.compose.animation.core.tween(200, easing = FastOutSlowInEasing),
+                        )
+                        drawerMounted = false
+                    }
+                }
+            }
+            LaunchedEffect(showSettings) {
+                if (showSettings) {
+                    drawerMounted = true
+                    drawerFraction.animateTo(
+                        0f,
+                        androidx.compose.animation.core.tween(260, easing = FastOutSlowInEasing),
+                    )
+                } else if (drawerMounted) {
+                    drawerFraction.animateTo(
+                        1f,
+                        androidx.compose.animation.core.tween(200, easing = FastOutSlowInEasing),
+                    )
+                    drawerMounted = false
+                }
+            }
             // 拼图（v0.6.19）：模板设置弹窗、退出/生成二次确认、待删项确认
             var showCollageSettings by remember { mutableStateOf(false) }
             var confirmExitCollage by remember { mutableStateOf(false) }
@@ -395,11 +469,25 @@ fun CameraScreen(
                 if (ui.collageItems.isEmpty()) vm.exitCollage() else confirmSaveCollage = true
             }
             // 抽屉展开时返回键收起抽屉，而不是退出应用
-            androidx.activity.compose.BackHandler(enabled = showSettings) { showSettings = false }
-            // 延时拍照设置弹窗（v0.6.47）：独立 AlertDialog 窗口，返回键由它自己关掉；
+            androidx.activity.compose.BackHandler(enabled = showSettings || drawerMounted) {
+                closeDrawer()
+            }
+            // 水印编辑器面板展开时，返回键先收起面板（v0.6.58：面板已内嵌在本页，
+            // 不收起就会被当成"退出 app"）
+            androidx.activity.compose.BackHandler(enabled = showEditor) {
+                showEditor = false
+                swipeScope.launch {
+                    editorFraction.animateTo(1f, tween(200))
+                    editorMounted = false
+                }
+            }            // 延时拍照设置弹窗（v0.6.47）：独立 AlertDialog 窗口，返回键由它自己关掉；
             // 这里再挂一条更高优先级的 BackHandler 兜底，确保不会漏到 NavHost 退出应用
             var showDelayDialog by remember { mutableStateOf(false) }
             androidx.activity.compose.BackHandler(enabled = showDelayDialog) { showDelayDialog = false }
+            // 全屏水印设置面板（v0.6.55，用户需求 2026-12-04）：同款返回键兜底
+            var showFullScreenDialog by remember { mutableStateOf(false) }
+            androidx.activity.compose.BackHandler(enabled = showFullScreenDialog) { showFullScreenDialog = false }
+            val fullScreenWatermark by vm.fullScreenWatermark.collectAsState()
 
             // ---------- 延时拍照倒计时（v0.6.47，用户需求 2026-11-27） ----------
             // 只在「按快门后要等」的动作上生效（拍照 / 开录 / 拼图连拍）；
@@ -502,6 +590,16 @@ fun CameraScreen(
             val frontMirror by vm.frontMirror.collectAsState()
             val backMirror by vm.backMirror.collectAsState()
             val previewFlip = if (ui.frontCamera) frontMirror else backMirror
+            // 全屏水印面板的预览背景必须取**当前取景器画面**（v0.6.57，用户需求
+            // 2026-12-05 第二次指出"还是没有用取景框预览"）：面板打开的那一刻截一帧，
+            // 与进水印编辑器同一条路径（EditorBackdrop）。相机暂停中（确认/标注）截不到
+            // 新帧，此时保留已有帧（编辑器/确认页早已截过），没有就退灰底。
+            val openFullScreenDialog: () -> Unit = {
+                if (!vm.cameraPaused) {
+                    EditorBackdrop.capture(previewView, mirrored = previewFlip)
+                }
+                showFullScreenDialog = true
+            }
 
             DisposableEffect(navLifecycle) {
                 val engine = CameraEngine(context, navLifecycle)
@@ -572,7 +670,11 @@ fun CameraScreen(
                             // 确认标注/添加水印中从后台回来：bindToLifecycle 会自动
                             // 重绑把相机打开（常亮闪光灯随要点亮），这两种界面仍不
                             // 需要相机——再关一次（cameraPaused 本就为 true）
-                            if (vm.ui.value.confirming || vm.ui.value.annotating) {
+                            // v0.6.61：水印编辑器停留超过 5 秒把相机挂起过的话同理，
+                            // 用 cameraPaused 这个权威标志兜住（编辑器面板状态在组合里）
+                            if (vm.cameraPaused ||
+                                vm.ui.value.confirming || vm.ui.value.annotating
+                            ) {
                                 vm.pauseCameraForAnnotation()
                             }
                             // 拼图预览覆盖层同样不用相机（v0.6.19）：从后台回来再关一次
@@ -634,9 +736,78 @@ fun CameraScreen(
 
                     !previewIdle && wasPreviewIdle -> {
                         wasPreviewIdle = false
+                        // 编辑器若把相机挂起过，这条恢复通道同样能把它拉回来（两条通道
+                        // 最终都落到同一个 resumeCameraForShooting，不会重复重绑）
+                        editorPausedCamera = false
                         vm.resumeCameraForShooting()
                     }
                 }
+            }
+
+            // ---------- 水印编辑器停留 5 秒后挂起相机（v0.6.61，用户需求 2026-12-06） ----------
+            // 用户："进编辑器 5 秒内退出就不要关相机；超过 5 秒就把相机临时挂起——很多
+            // 用户会在编辑器里输入很久，挂着相机既耗电、常亮闪光灯也整段亮着。"
+            //
+            // 只认「编辑器真的开着」这一状态：
+            // - 确认/标注/拼图预览已经由上面的 previewIdle 关过相机（编辑器那里走图案底）
+            // - **录像中不挂**：unbindAll 会把正在录的会话掐断
+            // - 拼图模式不挂：连拍流程还要用相机，切来切去容易出岔子
+            // 冻结帧不用在这里截——进编辑器的那一刻已经截好（EditorBackdrop），编辑器
+            // 顶部预览与这里返回时顶画面复用的是同一张缓存。
+            val editorIdle = showEditor && !previewIdle && !ui.recording && !ui.collageMode
+            // 面板是否**停在展开位**（0.001 容差）：只有停稳了才开始算 5 秒——拖动过程中
+            // 用户能看到取景器，那是"正要拍照"，不该关相机
+            var editorAtRest by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                // 只订阅布尔跳变：拖动期每帧的浮点变化不会触发重组（面板跟手靠的正是
+                // "不重组"）。漏一点点取景器（>0.001）就算离开展开位，两个方向都算
+                snapshotFlow { editorFraction.value <= 0.001f }
+                    .collect { atRest ->
+                        editorAtRest = atRest
+                        if (!atRest && editorPausedCamera) {
+                            // 用户滑动露出取景器（用户明确："只要漏取景器一点点也算"）：
+                            // 立刻拉起相机，先用冻结帧顶住画面避免黑一下
+                            editorPausedCamera = false
+                            // **拷一份**而不是引用 EditorBackdrop.frame：后者会被下一次
+                            // 截帧/清空回收，绘制期踩到 recycled bitmap 会崩
+                            frozenFrame = runCatching {
+                                EditorBackdrop.frame?.takeIf { !it.isRecycled }?.copy(
+                                    Bitmap.Config.ARGB_8888, false,
+                                )
+                            }.getOrNull()
+                            vm.resumeCameraForShooting()
+                        }
+                    }
+            }
+            // 计时起点 = 面板停稳在展开位的那一刻。key 带 editorAtRest 是关键：用户拖开
+            // 一点又拖回来，会重新起一轮 5 秒（否则上一轮已经烧掉的计时器不会复活，
+            // 相机就再也不挂了）
+            LaunchedEffect(editorIdle, editorAtRest) {
+                if (!editorIdle || !editorAtRest) return@LaunchedEffect
+                delay(5_000)
+                if (!editorPausedCamera) {
+                    vm.pauseCameraForAnnotation()
+                    editorPausedCamera = true
+                }
+            }
+
+            // 冻结帧撤除时机：等取景器真的出流 + 再宽限一点让首帧上屏。
+            // 最小 400ms 是必要的——刚下发重绑时 previewStreamState 可能还是上一个
+            // 会话的 STREAMING 残留值，立刻判断会误以为已恢复，撤掉就是一块黑。
+            LaunchedEffect(frozenFrame) {
+                if (frozenFrame == null) return@LaunchedEffect
+                delay(400)
+                val deadline = android.os.SystemClock.uptimeMillis() + 2_000
+                while (android.os.SystemClock.uptimeMillis() < deadline &&
+                    previewView.previewStreamState.value !=
+                    androidx.camera.view.PreviewView.StreamState.STREAMING
+                ) {
+                    delay(50)
+                }
+                delay(150)
+                // 只丢引用、不手工 recycle：位图可能正处于绘制中（见记忆
+                // "显示中位图不可手工回收"），交给 GC
+                frozenFrame = null
             }
 
             Box(Modifier.fillMaxSize()) {
@@ -669,16 +840,39 @@ fun CameraScreen(
                             )
                         }
                         Spacer(Modifier.weight(1f))
+                        // 全屏水印快捷入口（v0.6.55，用户需求 2026-12-04）：开启时出现在
+                        // 延时图标左边（两个都开时并排显示）。用 40dp 小尺寸 IconButton +
+                        // 负间距把两枚图标的视觉间距收紧——默认 48dp 点击区并排会显得很空
+                        if (fullScreenWatermark.enabled) {
+                            IconButton(
+                                onClick = openFullScreenDialog,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    Icons.Default.GridOn,
+                                    contentDescription = I18n.t("全屏水印设置"),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .rotate(rot.toFloat()),
+                                )
+                            }
+                        }
                         // 延时拍照快捷入口（v0.6.48，用户需求 2026-11-27）：已设延时（>0 秒）时
                         // 出现在设置齿轮左边，点按直接调延时设置弹窗——方便快速改秒数。
                         // 未启用时不占位（设置里的卡片负责开启）
                         if (delaySeconds > 0) {
-                            IconButton(onClick = { showDelayDialog = true }) {
+                            IconButton(
+                                onClick = { showDelayDialog = true },
+                                modifier = Modifier.size(40.dp),
+                            ) {
                                 Icon(
                                     Icons.Default.AvTimer,
                                     contentDescription = I18n.t("延时拍照设置"),
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.rotate(rot.toFloat()),
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .rotate(rot.toFloat()),
                                 )
                             }
                         }
@@ -745,6 +939,14 @@ fun CameraScreen(
                         ),
                     )
                 }
+                // 打开水印编辑器面板（v0.6.58）：点水印块 / 点编辑按钮都走这里——
+                // 挂载面板并把位移动画到 0（完全展开）。不再导航离开本页，
+                // 这样收起时背后就是活的相机预览。
+                val openEditorPanel: () -> Unit = {
+                    editorMounted = true
+                    showEditor = true
+                    swipeScope.launch { editorFraction.animateTo(0f, tween(200)) }
+                }
                 if (ui.annotating) {
                     AnnotateArea(
                         modifier = Modifier.fillMaxWidth(),
@@ -756,7 +958,7 @@ fun CameraScreen(
                             // 相机在添加水印模式已关（v223），截帧只会拿到空/陈旧画面——
                             // 清掉旧帧让编辑器走几何图案背景，液态玻璃采样图案位图（v226）
                             EditorBackdrop.clear()
-                            onOpenEditor()
+                            openEditorPanel()
                         },
                         onPick = launchAnnotatePicker,
                     )
@@ -771,7 +973,7 @@ fun CameraScreen(
                         // 画面——清掉旧帧让编辑器走几何图案背景（与添加水印同款，v226）
                         onOpenEditor = {
                             EditorBackdrop.clear()
-                            onOpenEditor()
+                            openEditorPanel()
                         },
                     )
                 } else {
@@ -796,7 +998,7 @@ fun CameraScreen(
                         onOpenEditor = {
                             // 同上：跳转动作时截帧（dispose 里截太晚）
                             EditorBackdrop.capture(previewView, mirrored = previewFlip)
-                            onOpenEditor()
+                            openEditorPanel()
                         },
                         collageColumns = collageSettings.columns,
                         collageTemplate = collageSettings.template,
@@ -805,6 +1007,9 @@ fun CameraScreen(
                         levelGauge = levelGauge,
                         levelRoll = { levelRollState.value },
                         mirrored = previewFlip,
+                        // 相机重新拉起期间顶住取景器（v0.6.61）：复用进编辑器时截的
+                        // 那一帧（与编辑器顶部预览同源），拷出的副本由本页自己回收
+                        frozenFrame = frozenFrame,
                     )
                 }
 
@@ -829,35 +1034,180 @@ fun CameraScreen(
                     )
                 }
 
-                // 底部控制条紧贴预览下方，不推到屏幕底部
-                BottomBar(
-                    rot, ui, vm, ::startRecordingWithPermission, onOpenGallery,
-                    { showProjectGroups = true },
-                    onPickAnnotateImage = launchAnnotatePicker,
-                    onOpenCollageSettings = { showCollageSettings = true },
-                    onRequestExitCollage = ::requestExitCollage,
-                    onConfirmCollage = ::requestConfirmCollage,
-                    onEnterCollage = { vm.enterCollage() },
-                    showDelayIcon = delaySeconds > 0,
-                    onDelayableShutter = triggerWithDelay,
-                    delayProgress = { delayProgress.floatValue },
-                    delayRunning = delayRemaining > 0,
-                    onAddFromGallery = {
-                        // 先 Toast 说明用途，再跳系统照片选择器（用户需求 2026-11-15）。
-                        // 直接弹系统 Toast 而不是走 ui.toast：走状态的话组合会在
-                        // 启动选择器 Activity 时暂停，Toast 要等回到本页才出现
-                        android.widget.Toast.makeText(
-                            context,
-                            I18n.t("可从相册选取图片添加到拼图里"),
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
-                        collagePicker.launch(
-                            androidx.activity.result.PickVisualMediaRequest(
-                                ActivityResultContracts.PickVisualMedia.ImageOnly,
-                            ),
-                        )
-                    },
-                )
+                // 底部控制条紧贴预览下方，不推到屏幕底部。
+                // v0.6.58：整块挂横向拖动手势——左滑拉出设置抽屉、右滑拉出水印编辑器。
+                // 手势只认"横向位移明显大于纵向"的拖动，否则交给内部按钮（点击/长按快门
+                // 都不受影响）；单指按下后超过 touchSlop 才进入拖动，不抢点击。
+                //
+                // 编辑器现在是**页内真实面板**（见 editorMounted 注释），所以不需要
+                // "先截帧再导航"那套：面板内容就是真编辑器，背后就是活的相机预览。
+                BoxWithConstraints(
+                    Modifier
+                        .fillMaxWidth()
+                        // v0.6.57（用户需求 2026-12-05）：手势区=**主预览框以下的整个部分**，
+                        // 不只是底栏那一块。Column 里剩下的空白原来没有手势（滑不到），
+                        // 这里用 weight(1f) 把这块撑满剩余高度，底栏仍在顶部原位。
+                        .weight(1f)
+                        // v0.6.56：底部 UI **定死不动**（用户需求 2026-12-05）——
+                        // 之前挂了 graphicsLayer 平移整条底栏，滑右时按钮跟着跑是错的；
+                        // 现在只有设置抽屉 / 水印编辑器两个"面板"跟手移动
+                        .pointerInput(ui.collageMode, ui.annotating, ui.confirming) {
+                            val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                var totalX = 0f
+                                var totalY = 0f
+                                // 手势归属在越过 touchSlop 时**一次性定死**（v0.6.57 修）：
+                                // 原来每帧都判断 !editorMountedCur，而 editorMounted 在第一个
+                                // 拖动帧就被置真，于是下一帧起所有分支都不再命中——面板只跟
+                                // 手动了一帧就停住（用户反馈"向右滑动不会拖出水印编辑器了"）。
+                                // 0=未定 1=抽屉 2=编辑器
+                                var mode = 0
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    val delta = change.position - change.previousPosition
+                                    totalX += delta.x
+                                    totalY += delta.y
+                                    if (mode == 0 &&
+                                        (kotlin.math.abs(totalX) > viewConfiguration.touchSlop ||
+                                            kotlin.math.abs(totalY) > viewConfiguration.touchSlop)
+                                    ) {
+                                        // 纵向为主：不是面板手势，交还给内容（列表滚动）
+                                        if (kotlin.math.abs(totalY) > kotlin.math.abs(totalX)) break
+                                        mode = when {
+                                            // 抽屉已开（齿轮或拖出）：右滑收起
+                                            showSettingsCur || drawerMountedCur -> 1
+                                            totalX < 0 -> 1
+                                            else -> 2
+                                        }
+                                        if (mode == 2) {
+                                            // 面板里要显示真实画面：截一帧给编辑器预览用
+                                            if (!ui.confirming && !ui.annotating && !ui.collagePreviewOpen) {
+                                                EditorBackdrop.capture(previewView, mirrored = previewFlip)
+                                            } else {
+                                                EditorBackdrop.clear()
+                                            }
+                                            editorMounted = true
+                                        } else {
+                                            drawerMounted = true
+                                        }
+                                    }
+                                    if (mode != 0) {
+                                        change.consume()
+                                        // 跟手：手指拖多少，面板就走多少（进度只在
+                                        // graphicsLayer 绘制阶段读，不重组面板内容）
+                                        //
+                                        // v0.6.59（用户反馈 2026-12-06「滑动的速度和距离跟
+                                        // 面板划出的速度与距离不一致」）：系数必须让位移**1:1**。
+                                        // - 抽屉宽 0.8 屏 → 1.25 = 1/0.8，恰好 1:1（保持不变）
+                                        // - 编辑器面板铺满整屏 → 系数必须是 1.0；原来是 1.6，
+                                        //   手指走 1cm 面板跑 1.6cm，手感发飘
+                                        val f = if (mode == 1) {
+                                            if (showSettingsCur) {
+                                                // 齿轮打开的抽屉：位移从 0 起算
+                                                totalX / widthPx * 1.25f
+                                            } else {
+                                                1f + totalX / widthPx * 1.25f
+                                            }
+                                        } else {
+                                            1f - totalX / widthPx
+                                        }.coerceIn(0f, 1f)
+                                        swipeScope.launch {
+                                            if (mode == 1) drawerFraction.snapTo(f)
+                                            else editorFraction.snapTo(f)
+                                        }
+                                    }
+                                }
+                                if (mode == 1) {
+                                    // 松手判定：动画一律扔进 swipeScope（awaitEachGesture 是
+                                    // restricted 协程，不能直接调 Animatable 的挂起函数）
+                                    //
+                                    // v0.6.59（用户反馈 2026-12-06「设置界面要滑 3cm 才弹出」）：
+                                    // 阈值统一改成**固定距离** 40dp，与编辑器一致。
+                                    // 原来抽屉按进度 0.5（≈68dp）、编辑器按 0.8（≈34dp），
+                                    // 手感差一倍。
+                                    //
+                                    // 两个来源方向相反：
+                                    // - 齿轮打开（showSettingsCur=true）：抽屉已在展开位，
+                                    //   往**右**拖是收起 → 拖过 40dp 就关
+                                    // - 左滑拉出（drawerMounted）：抽屉在收起位，往**左**拖是展开
+                                    //   → 拖过 40dp 就开
+                                    val threshold = 40.dp.toPx()
+                                    if (showSettingsCur) {
+                                        if (totalX > threshold) {
+                                            // 关：滑出屏幕右侧
+                                            showSettings = false
+                                            swipeScope.launch {
+                                                drawerFraction.animateTo(1f, tween(180))
+                                                drawerMounted = false
+                                            }
+                                        } else {
+                                            // 没拖够：弹回展开位
+                                            swipeScope.launch {
+                                                drawerFraction.animateTo(0f, tween(160))
+                                            }
+                                        }
+                                    } else {
+                                        if (-totalX > threshold) {
+                                            // 开：停在展开位
+                                            showSettings = true
+                                            swipeScope.launch {
+                                                drawerFraction.animateTo(0f, tween(160))
+                                            }
+                                        } else {
+                                            // 没拖够：弹回收起位
+                                            swipeScope.launch {
+                                                drawerFraction.animateTo(1f, tween(180))
+                                                drawerMounted = false
+                                            }
+                                        }
+                                    }
+                                } else if (mode == 2) {
+                                    // 同上：拖过 40dp 就停在展开位（真编辑器已就位，不导航）
+                                    if (totalX > 40.dp.toPx()) {
+                                        showEditor = true
+                                        swipeScope.launch { editorFraction.animateTo(0f, tween(160)) }
+                                    } else {
+                                        swipeScope.launch {
+                                            editorFraction.animateTo(1f, tween(180))
+                                            editorMounted = false
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                ) {
+                    BottomBar(
+                        rot, ui, vm, ::startRecordingWithPermission, onOpenGallery,
+                        { showProjectGroups = true },
+                        onPickAnnotateImage = launchAnnotatePicker,
+                        onOpenCollageSettings = { showCollageSettings = true },
+                        onRequestExitCollage = ::requestExitCollage,
+                        onConfirmCollage = ::requestConfirmCollage,
+                        onEnterCollage = { vm.enterCollage() },
+                        showDelayIcon = delaySeconds > 0,
+                        onDelayableShutter = triggerWithDelay,
+                        delayProgress = { delayProgress.floatValue },
+                        delayRunning = delayRemaining > 0,
+                        onAddFromGallery = {
+                            // 先 Toast 说明用途，再跳系统照片选择器（用户需求 2026-11-15）。
+                            // 直接弹系统 Toast 而不是走 ui.toast：走状态的话组合会在
+                            // 启动选择器 Activity 时暂停，Toast 要等回到本页才出现
+                            android.widget.Toast.makeText(
+                                context,
+                                I18n.t("可从相册选取图片添加到拼图里"),
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                            collagePicker.launch(
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                ),
+                            )
+                        },
+                    )
+                }
             }
 
             // 触摸屏蔽层（v0.6.24）：返回本页后的极短时间内吞掉所有触摸，
@@ -877,6 +1227,96 @@ fun CameraScreen(
                         },
                 )
             }
+            }
+
+            // 水印编辑器**页内真实面板**（v0.6.58，用户需求 2026-12-05）。
+            // 直接内嵌 EditorScreen(embedded = true)，跟手位移：
+            // - 拖动过程中看到的就是真编辑器 → "往右划出来是啥，看到的就是什么"
+            // - 面板滑出时背后是本页活的相机预览 → "往左滑收起能直接看到主界面"
+            // 位移**只在 graphicsLayer 里读** editorFraction，不重组编辑器内容。
+            if (editorMounted) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val panelWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
+                    val widthPx = panelWidthPx.coerceAtLeast(1f)
+                    // 手势必须挂在**不动的这一层**上：面板自身靠 graphicsLayer 平移，
+                    // 它内部的 pointerInput 读到的是局部坐标，节点自己动会造出假位移
+                    // （正反馈抖动）。这里外层 static，位移只算手指真实横向增量。
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    var totalX = 0f
+                                    var totalY = 0f
+                                    var decided = false
+                                    var closing = false
+                                    var weConsumed = false
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val ch = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!ch.pressed) break
+                                        // 子级（编辑器里的滑杆/横向控件/列表）先收到事件并可能
+                                        // 已消费：那种拖动归它，别当"收起面板"抢走
+                                        if (!weConsumed && ch.isConsumed) break
+                                        totalX += ch.position.x - ch.previousPosition.x
+                                        totalY += ch.position.y - ch.previousPosition.y
+                                        if (!decided &&
+                                            (kotlin.math.abs(totalX) > viewConfiguration.touchSlop ||
+                                                kotlin.math.abs(totalY) > viewConfiguration.touchSlop)
+                                        ) {
+                                            // 只认明显横向且向左；纵向留给编辑器列表滚动
+                                            decided = true
+                                            closing = kotlin.math.abs(totalX) > kotlin.math.abs(totalY) &&
+                                                totalX < 0
+                                        }
+                                        if (closing) {
+                                            ch.consume()
+                                            weConsumed = true
+                                            swipeScope.launch {
+                                                editorFraction.snapTo(
+                                                    (-totalX / widthPx * 1.6f).coerceIn(0f, 1f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (closing) {
+                                        if (editorFraction.value > 0.28f) {
+                                            showEditor = false
+                                            swipeScope.launch {
+                                                editorFraction.animateTo(1f, tween(180))
+                                                editorMounted = false
+                                            }
+                                        } else {
+                                            swipeScope.launch {
+                                                editorFraction.animateTo(0f, tween(160))
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    translationX = -(panelWidthPx * editorFraction.value)
+                                },
+                        ) {
+                            com.engcamera.editor.EditorScreen(
+                                embedded = true,
+                                onBack = {
+                                    // 编辑器内部（返回箭头/保存）退出 = 面板滑回左侧
+                                    showEditor = false
+                                    swipeScope.launch {
+                                        editorFraction.animateTo(1f, tween(200))
+                                        editorMounted = false
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
             }
 
             // 音量键→快门（设置开启时 Activity 转发；仅相机页组合期间注册）
@@ -1025,15 +1465,47 @@ fun CameraScreen(
 
             // 右上角设置：右侧滑出抽屉（约 3/4 屏宽）
             SettingsDrawer(
-                visible = showSettings,
+                visible = showSettings || drawerMounted,
                 vm = vm,
-                onDismiss = { showSettings = false },
+                onDismiss = closeDrawer,
                 // 抽屉里点「延时时间」：先收起抽屉再弹窗，避免两层浮层叠着
                 onOpenDelayDialog = {
                     showSettings = false
                     showDelayDialog = true
                 },
+                // 全屏水印（v0.6.55）：同上，先收抽屉再弹面板
+                onOpenFullScreenWatermark = {
+                    showSettings = false
+                    openFullScreenDialog()
+                },
+                // 抽屉位移进度由主页左滑手势实时驱动（0=展开、1=收起）
+                dragFraction = { drawerFraction.value },
+                // 展开状态下向右拖 = 跟手关闭（v0.6.59，用户需求 2026-12-06）
+                onDragFraction = { f -> swipeScope.launch { drawerFraction.snapTo(f) } },
+                onDragEnd = { shouldClose ->
+                    if (shouldClose) {
+                        showSettings = false
+                        swipeScope.launch {
+                            drawerFraction.animateTo(1f, tween(180))
+                            drawerMounted = false
+                        }
+                    } else {
+                        swipeScope.launch { drawerFraction.animateTo(0f, tween(160)) }
+                    }
+                },
             )
+
+            // 全屏水印设置面板（右上角图标 / 设置卡片进入）
+            if (showFullScreenDialog) {
+                FullScreenWatermarkDialog(
+                    current = fullScreenWatermark,
+                    onDismiss = { showFullScreenDialog = false },
+                    onConfirm = {
+                        vm.setFullScreenWatermark(it)
+                        showFullScreenDialog = false
+                    },
+                )
+            }
 
             // 延时拍照设置弹窗（抽屉里点「延时时间」或右上角秒表进入）
             if (showDelayDialog) {
@@ -1132,6 +1604,22 @@ private fun SettingsDrawer(
     vm: CameraViewModel,
     onDismiss: () -> Unit,
     onOpenDelayDialog: () -> Unit = {},
+    onOpenFullScreenWatermark: () -> Unit = {},
+    /**
+     * 抽屉收起进度（v0.6.55）：0 = 完全展开，1 = 完全收起（滑出屏幕右侧）。
+     * 主页下半区左滑时由手指位移实时驱动，松手后由调用方动画收敛——抽屉因此"跟手"。
+     *
+     * 以 **lambda** 形式传：调用点在 graphicsLayer 的绘制阶段读取，拖动期间不触发
+     * 抽屉内容（0.8 屏宽的设置列表）重组。
+     */
+    dragFraction: () -> Float = { if (visible) 0f else 1f },
+    /**
+     * 拖动中回调（v0.6.59）：抽屉展开时向右拖，把手指换算出的进度交给调用方。
+     * 0=完全展开，1=完全收起。
+     */
+    onDragFraction: (Float) -> Unit = {},
+    /** 松手回调：参数 = 是否应该收起（拖过阈值）。 */
+    onDragEnd: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val saveOriginal by vm.saveOriginal.collectAsState()
@@ -1142,6 +1630,8 @@ private fun SettingsDrawer(
     // 取景器辅助（v0.6.48，用户需求 2026-11-27）：顶部卡片区显示激活态
     val gridLines by vm.gridLines.collectAsState()
     val levelGauge by vm.levelGauge.collectAsState()
+    // 全屏水印（v0.6.55）：顶部卡片激活态
+    val fullScreenWatermark by vm.fullScreenWatermark.collectAsState()
     // 前后摄镜像（v0.6.52，用户需求 2026-12-03）：存储设置组内两个开关
     val frontMirror by vm.frontMirror.collectAsState()
     val backMirror by vm.backMirror.collectAsState()
@@ -1307,30 +1797,95 @@ private fun SettingsDrawer(
         )
     }
 
-    Box(Modifier.fillMaxSize()) {
-        // 遮罩独立渐变（不随抽屉位移），由明到暗淡入
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn(tween(240)),
-            exit = fadeOut(tween(200)),
-        ) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            // 抽屉展开时向右拖 = 跟手关闭（v0.6.59，用户需求 2026-12-06：
+            // "设置界面展开时也要能向右滑动，抽屉跟随手指关闭"）。
+            //
+            // **必须挂在这个外层 Box 上**（不是抽屉自己、也不是并列的浮层）：
+            // - 抽屉自己在跟手平移，它的 pointerInput 读到的是局部坐标，节点动、
+            //   手指不动也会产生位移 → 进度自激抖动
+            // - 并列的浮层会被抽屉挡住命中（兄弟节点按绘制顺序从上往下命中测试）
+            // 外层是父节点，Initial pass 一定先拿到事件，坐标也是稳定的屏幕系。
+            //
+            // ⚠ v0.6.60 重大修复：**必须用条件 Modifier**，不能在 lambda 里 `if (!visible) return`。
+            // Compose 里只要节点挂了 pointerInput，它就进入命中测试路径，成为**最上层的命中目标**；
+            // 即使处理器立刻返回、一个事件都不消费，下层兄弟（相机页所有按钮）也收不到触摸了。
+            // 上一版就是这么写的 → 抽屉关着时整个 app 都点不动。
+            .then(
+                if (visible) {
+                    Modifier.pointerInput(Unit) {
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val drawerLeft = w * 0.2f // 抽屉占右侧 0.8 屏
+                        awaitEachGesture {
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Initial,
+                            )
+                            if (down.position.x < drawerLeft) return@awaitEachGesture
+                            var totalX = 0f
+                            var totalY = 0f
+                            var decided = false
+                            var horizontal = false
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val ch = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!ch.pressed) break
+                                totalX += ch.position.x - ch.previousPosition.x
+                                totalY += ch.position.y - ch.previousPosition.y
+                                if (!decided &&
+                                    (kotlin.math.abs(totalX) > viewConfiguration.touchSlop ||
+                                        kotlin.math.abs(totalY) > viewConfiguration.touchSlop)
+                                ) {
+                                    decided = true
+                                    // 只认明显横向且向右；其余交给内容（列表滚动 / 滑杆）
+                                    horizontal = kotlin.math.abs(totalX) > kotlin.math.abs(totalY) &&
+                                        totalX > 0
+                                    if (!horizontal) break
+                                }
+                                if (horizontal) {
+                                    ch.consume()
+                                    // 1:1 跟手：抽屉宽 0.8 屏，位移换算成 0~1 进度
+                                    onDragFraction((totalX / (w * 0.8f)).coerceIn(0f, 1f))
+                                }
+                            }
+                            if (horizontal) {
+                                // 与主页手势同一套阈值：40dp 就认定要收起
+                                onDragEnd(totalX > 40.dp.toPx())
+                            }
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        // 遮罩独立渐变（不随抽屉位移）。拖动时透明度跟随抽屉进度
+        // （v0.6.55：主页下半区左滑跟手拉出抽屉，遮罩要同步变淡/变浓）。
+        // **只在绘制阶段读进度**：拖 0.8 屏宽的大列表时不能每帧重组（读在 graphicsLayer 里）
+        if (visible) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+                    .graphicsLayer { alpha = (1f - dragFraction()).coerceIn(0f, 1f) }
                     .background(ChromeScrim),
             )
         }
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it },
-            exit = slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { it },
-            modifier = Modifier.align(Alignment.CenterEnd),
-        ) {
+        // 抽屉本体（v0.6.55）：不再用 AnimatedVisibility 的固定时长滑入，改为
+        // 外部传入的 [dragFraction]（0=完全展开，1=完全收起）直接映射 translationX——
+        // 手指拖动时逐帧跟手，松手后由调用方的动画收敛到 0 或 1。
+        // translationX 用自身宽度（=屏宽 0.8）算：整块刚好推出屏幕右侧。
+        // **必须显式 align(CenterEnd)**：原来靠 AnimatedVisibility 的 modifier.align 定位，
+        // 换成裸 Column 后默认落在 TopStart，抽屉就跑到左边贴边了（用户实测 2026-12-05）
+        if (visible) {
             Column(
                 Modifier
+                    .align(Alignment.CenterEnd)
                     .fillMaxHeight()
                     .fillMaxWidth(0.8f)
+                    .graphicsLayer { translationX = size.width * dragFraction() }
                     .background(MaterialTheme.colorScheme.surface)
                     .statusBarsPadding()
                     .navigationBarsPadding(),
@@ -1380,6 +1935,14 @@ private fun SettingsDrawer(
                         },
                         active = delaySeconds > 0,
                         onClick = onOpenDelayDialog,
+                        modifier = Modifier.weight(1f),
+                    )
+                    // 全屏水印（v0.6.55，用户需求 2026-12-04）：点按弹设置面板
+                    SettingsFeatureCard(
+                        icon = Icons.Default.GridOn,
+                        label = I18n.t("全屏水印"),
+                        active = fullScreenWatermark.enabled,
+                        onClick = onOpenFullScreenWatermark,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -1769,16 +2332,18 @@ private fun SettingsFeatureCard(
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
+            // v0.6.55（用户需求 2026-12-04「高度压窄一些」）：纵向内边距 12→8dp，
+            // 图标 22→20dp、图标与文字间距 6→4dp，整排矮约 10dp
+            .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
             icon,
             contentDescription = null,
             tint = fg,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(20.dp),
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             label,
             style = MaterialTheme.typography.labelMedium,
@@ -2166,6 +2731,9 @@ private fun PreviewArea(
     levelRoll: () -> Float = { 0f },
     // 取景器是否被水平翻转（v0.6.52）：对焦取点要按镜像后的位置换算
     mirrored: Boolean = false,
+    // 相机重新拉起期间顶住取景器的冻结帧（v0.6.61）：非空时盖在 PreviewView 之上，
+    // 与编辑器顶部预览复用同一张截帧缓存
+    frozenFrame: Bitmap? = null,
 ) {
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     Box(
@@ -2199,6 +2767,17 @@ private fun PreviewArea(
             },
     ) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+        // 相机重新拉起期间用冻结帧顶住（v0.6.61）：从编辑器返回的瞬间相机还没出帧，
+        // 直接露 PreviewView 会黑一下。冻结帧就是进编辑器时截的那一帧（与编辑器顶部
+        // 预览同源，取景框同为 3:4），直接铺满即可——视觉上"画面没动过"，实际相机在下面拉起
+        frozenFrame?.takeIf { !it.isRecycled }?.let { frame ->
+            Image(
+                bitmap = frame.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         // 取景辅助：构图线 + 水平仪（v0.6.48，用户需求 2026-11-27）。画在预览之上、
         // 水印之下：它们只辅助取景，绝不能盖住水印预览的可见性
         ViewfinderGuides(
@@ -2211,14 +2790,23 @@ private fun PreviewArea(
         // 上一次帧在下次采样时回收（本 lambda 串行调用，覆盖层拿到的位图只读不回收）。
         // 取景器被 scaleX 翻转时，bitmap 仍是未翻转的原始像素——这里按 mirrored 补翻一次，
         // 否则玻璃卡的折射采样与屏幕上看到的画面左右相反（v0.6.52）
-        val backdropProvider = remember(previewView, mirrored) {
+        // v0.6.61：冻结帧顶画面期间相机已 unbind，取帧只会拿到空/陈旧像素——直接拿
+        // 冻结帧当采样源，玻璃折射与屏幕上看到的画面才一致（冻结帧是本页自有副本，
+        // 由冻结逻辑统一丢引用，这里绝不能回收它）
+        val backdropProvider = remember(previewView, mirrored, frozenFrame) {
             var last: android.graphics.Bitmap? = null
             {
                 last?.recycle()
-                val fresh = runCatching { previewView.bitmap }.getOrNull()
-                    ?.let { if (mirrored) mirrorBitmap(it) else it }
-                last = fresh
-                fresh
+                val frozen = frozenFrame?.takeIf { !it.isRecycled }
+                if (frozen != null) {
+                    last = null
+                    frozen
+                } else {
+                    val fresh = runCatching { previewView.bitmap }.getOrNull()
+                        ?.let { if (mirrored) mirrorBitmap(it) else it }
+                    last = fresh
+                    fresh
+                }
             }
         }
         WatermarkOverlay(
@@ -2229,9 +2817,16 @@ private fun PreviewArea(
             onDrag = { dx, dy -> vm.onDragWatermark(dx, dy) },
             modifier = Modifier.fillMaxSize(),
             backdropProvider = backdropProvider,
-            glassSource = previewView, // 液态玻璃：库 LiquidGlassView 直接采样相机预览
+            // 液态玻璃：库 LiquidGlassView 直接采样相机预览。冻结帧顶画面期间相机已
+            // unbind（GPU 采样源是黑的），传 null 退回 CPU 路径用 backdropProvider
+            // 那张冻结帧渲染玻璃卡（v0.6.61）
+            glassSource = if (frozenFrame != null) null else previewView,
             // 锚点为重力参照系：预览按当前持机方向转到屏幕系（横拍时「下方」落在预览物理下方侧）
             gravityRollDeg = rot.toFloat(),
+            // 全屏水印必须显示在实时取景器里（v0.6.57，用户需求 2026-12-05 明确纠正 v0.6.56
+            // 的"不铺 app 界面"）：用户在取景时就该看到成片会是什么样——包括这层底纹。
+            // 它只画在取景画面区域内（本浮层 = 取景框），不会溢到快门/按钮等 app UI 上。
+            showFullScreenWatermark = true,
         )
         // 快门闪黑：拍照成功（文件已写入）瞬间的机械快门式强反馈——立即压暗、短暂停留、
         // 快速抬起；纯 UI 动画不阻塞烧录保存，连拍时新计数直接重启本轮动画
@@ -2706,6 +3301,10 @@ private fun AnnotateArea(
                     .padding(13.dp),
                 scaleByShortSide = true,
                 backdropProvider = emptyBackdropProvider,
+                // 添加水印模式**空态不显示**全屏水印（v0.6.58，用户需求 2026-12-05）：
+                // 没选照片时这里只是一张灰底占位，铺网格没有意义（"如果没有照片那就不要展示"）。
+                // 选好照片后走 AnnotationFrame 的照片层，那里默认会画（且已裁剪到照片内）。
+                showFullScreenWatermark = false,
             )
         } else if (ui.annotateQueue.size > 1) {
             // 顶部进度 x/y

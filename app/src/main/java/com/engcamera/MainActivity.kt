@@ -8,6 +8,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -130,14 +133,56 @@ class MainActivity : ComponentActivity() {
                 // 页面过渡（v0.6.24）：默认无动画时，pop 后新旧目的地会共存若干帧——
                 // 旧页（编辑器）仍在组合中参与命中测试，用户在返回后立刻点屏幕会点到
                 // 已经"看不见"的编辑器 UI（实测：闪现一下编辑字段窗口）。
-                // 显式声明淡入淡出，让旧页在退出动画期间快速透明且不再接收触摸。
+                // 显式声明过渡，让旧页在退出动画期间快速透明且不再接收触摸。
+                //
+                // v0.6.55（用户需求 2026-12-04）：水印编辑器改为**从屏幕左缘滑入**
+                // （与主页右滑手势方向一致，不再是凭空闪现），退出时滑回左侧；
+                // 其余页面（相册等）保持淡入淡出。
                 NavHost(
                     navController = navController,
                     startDestination = Routes.CAMERA,
-                    enterTransition = { fadeIn(animationSpec = tween(180)) },
-                    exitTransition = { fadeOut(animationSpec = tween(120)) },
-                    popEnterTransition = { fadeIn(animationSpec = tween(180)) },
-                    popExitTransition = { fadeOut(animationSpec = tween(120)) },
+                    enterTransition = {
+                        if (targetState.destination.route == Routes.EDITOR) {
+                            slideInHorizontally(
+                                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                initialOffsetX = { -it },
+                            ) + fadeIn(animationSpec = tween(180))
+                        } else {
+                            fadeIn(animationSpec = tween(180))
+                        }
+                    },
+                    exitTransition = {
+                        if (initialState.destination.route == Routes.EDITOR) {
+                            slideOutHorizontally(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                targetOffsetX = { -it },
+                            ) + fadeOut(animationSpec = tween(160))
+                        } else {
+                            fadeOut(animationSpec = tween(120))
+                        }
+                    },
+                    popEnterTransition = {
+                        if (targetState.destination.route == Routes.EDITOR) {
+                            // 编辑器之间的返回（理论无）也按左滑进
+                            slideInHorizontally(
+                                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                initialOffsetX = { -it },
+                            ) + fadeIn(animationSpec = tween(180))
+                        } else {
+                            fadeIn(animationSpec = tween(180))
+                        }
+                    },
+                    popExitTransition = {
+                        if (initialState.destination.route == Routes.EDITOR) {
+                            // 编辑器退出：向左滑出（与进入对称）
+                            slideOutHorizontally(
+                                animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                targetOffsetX = { -it },
+                            ) + fadeOut(animationSpec = tween(160))
+                        } else {
+                            fadeOut(animationSpec = tween(120))
+                        }
+                    },
                 ) {
                     composable(Routes.CAMERA) {
                         CameraScreen(

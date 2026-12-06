@@ -193,6 +193,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     /** 用户关掉定位提示条：状态在 LocationSource 里，必须走它才不会下一轮巡检又亮 */
     fun dismissLocationHint() = locationSource.dismissLocationHint()
 
+    /**
+     * 确认/标注页左下角「编辑水印」按钮的引导气泡（v0.6.56，用户需求 2026-12-05）：
+     * 默认显示 3 秒后自动消失；用户点「不再提示」后永久不弹（DataStore 持久化）。
+     */
+    val editHintDismissed: StateFlow<Boolean> = container.repository.editHintDismissed
+
+    fun dismissEditHintForever() = container.repository.dismissEditHint()
+
     private val quantizedRoll = MutableStateFlow(0)
 
     /**
@@ -523,6 +531,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         // 记住退出前的倍率，供「恢复上次倍率」下次启动使用
         container.repository.rememberLastZoom(_ui.value.zoomRatio)
         pendingStartupZoom = false
+        // 挂起标志随引擎一起作废（v0.6.61）：水印编辑器停留挂起相机后用户直接切去
+        // 相册/离开本页，标志会留在 true，回来后 rebindWithWatchdog 一律拒绑——相机
+        // 再也打不开。回来时若仍在确认/标注，previewIdle 那条通道会重新挂起
+        cameraPaused = false
+        zoomBeforePause = null
         // 画质恢复协程随引擎一起收掉（它持有旧引擎引用，留着只会在下一轮空转）
         qualityRestoreJob?.cancel()
         qualityRestoreJob = null
@@ -817,6 +830,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     val levelGauge: StateFlow<Boolean> = container.repository.levelGauge
 
     fun setLevelGauge(value: Boolean) = container.repository.setLevelGauge(value)
+
+    /** 全屏水印（v0.6.55，用户需求 2026-12-04）：整幅平铺的斜向底纹文字，默认关 */
+    val fullScreenWatermark: StateFlow<com.engcamera.data.FullScreenWatermark> =
+        container.repository.fullScreenWatermark
+
+    fun setFullScreenWatermark(value: com.engcamera.data.FullScreenWatermark) =
+        container.repository.setFullScreenWatermark(value)
 
     /**
      * 前摄镜像（v0.6.52，用户需求 2026-12-03；v0.6.53 按用户直觉纠正语义）。
@@ -1745,7 +1765,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         if (saveOriginal) {
             runCatching { MediaSaver.saveBitmap(context, photo, takenAt, treeUri = saveTreeUri(), projectName = pName) }
         }
-        if (noWatermark && antiFakeCode == null && !wmState.brandBadge) {
+        if (noWatermark && antiFakeCode == null && !(wmState.marksEnabled && wmState.brandBadge) &&
+            !container.repository.fullScreenWatermark.value.enabled
+        ) {
             // 水印全关且防伪码/品牌角标都关：成片=画面本身；存标注版一张（+可选原图）
             MediaSaver.saveBitmap(context, annotated, takenAt + 1000, treeUri = saveTreeUri(), projectName = pName)
             tempFile.delete()
@@ -1775,10 +1797,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         // 水印全关时成片=原图：只保存一张（即使"保存原图"开着也不重复存两张）；
         // 但防伪码或品牌角标开着时仍须走烧录路径（右下角要印东西）
         val noWatermark = effectiveWatermark.value.fields.none { it.enabled }
-        val antiFakeOn = effectiveWatermark.value.antiFake
+        // 右下角总开关（v0.6.57，用户需求 2026-12-05）：关掉后防伪码/角标都不画，守卫里也不能算它们
+        val marksOn = effectiveWatermark.value.marksEnabled
+        val antiFakeOn = marksOn && effectiveWatermark.value.antiFake
         // 品牌角标（v0.6.31）：默认开，必须算进守卫，否则全字段关闭时角标被跳过
-        val badgeOn = effectiveWatermark.value.brandBadge
-        if (noWatermark && !antiFakeOn && !badgeOn) {
+        val badgeOn = marksOn && effectiveWatermark.value.brandBadge
+        // 全屏水印（v0.6.55）：开着也要走烧录路径，否则全字段关闭时它会被跳过
+        val fullScreenOn = container.repository.fullScreenWatermark.value.enabled
+        if (noWatermark && !antiFakeOn && !badgeOn && !fullScreenOn) {
             MediaSaver.saveBitmap(context, upright, System.currentTimeMillis(), treeUri = saveTreeUri(), projectName = currentProjectName())
             upright.recycle()
             tempFile.delete()
@@ -1821,7 +1847,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
      * 「忽略水印、无视批注」全靠这一点，不做任何掩膜。
      */
     private fun antiFakeCodeFor(state: WatermarkState, pristine: Bitmap): String? {
-        if (!state.antiFake) return null
+        // v0.6.57：总开关关掉时连算都不用算
+        if (!state.marksEnabled || !state.antiFake) return null
         val manual = state.antiFakeCode.trim()
         return if (manual.length == com.engcamera.util.AntiCounterfeit.LENGTH) manual
         else runCatching { com.engcamera.util.AntiCounterfeit.compute(pristine) }.getOrNull()

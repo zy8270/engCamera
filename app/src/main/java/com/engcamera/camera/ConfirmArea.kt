@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -41,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +52,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -60,6 +64,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -296,6 +301,9 @@ internal fun AnnotationFrame(
                 Box(
                     Modifier
                         .align(Alignment.Center)
+                        // v0.6.58：照片盒也要裁剪——全屏水印平铺在旋转坐标系里铺，
+                        // 不裁剪会溢出照片范围（尤其是横拍时照片盒比白框矮）
+                        .clipToBounds()
                         .requiredSize(
                             with(LocalDensity.current) {
                                 DpSize(Dp(parentW / density), Dp(parentH / density))
@@ -670,6 +678,17 @@ internal fun AnnotationFrame(
             // 底部工具条（用户需求 2026-11-03）：左下=编辑水印（进水印编辑器改内容），
             // 右下=撤销（原右上角下移）。长按撤销=放大(2.5x)/回正切换（隐藏入口保留）。
             val wmEditCur by androidx.compose.runtime.rememberUpdatedState(onEditWatermark)
+            // 引导气泡（v0.6.56，用户需求 2026-12-05）：进入确认/标注页时在编辑按钮
+            // 上方弹一个半透明气泡说明入口，3 秒后自动消失；「不再提示」永久关闭
+            val hintDismissed by vm.editHintDismissed.collectAsState()
+            var hintVisible by remember { mutableStateOf(false) }
+            LaunchedEffect(hintDismissed, wmEditCur) {
+                if (!hintDismissed && wmEditCur != null) {
+                    hintVisible = true
+                    kotlinx.coroutines.delay(3000)
+                    hintVisible = false
+                }
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -679,20 +698,95 @@ internal fun AnnotationFrame(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (wmEditCur != null) {
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x88000000))
-                            .clickable { wmEditCur?.invoke() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Default.Edit,
-                            contentDescription = I18n.t("编辑水印"),
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp),
-                        )
+                    Box {
+                        Box(
+                            Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x88000000))
+                                .clickable { wmEditCur?.invoke() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = I18n.t("编辑水印"),
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        // 气泡锚在按钮正上方。**必须零尺寸布局**（v0.6.57，用户反馈
+                        // 2026-12-05「气泡会把两个按钮的高度拉高」）：原来只加 offset，
+                        // offset 只改绘制位置、不改测量尺寸——气泡 210dp 宽、两行文字高，
+                        // 会把外层 Box 撑大，Row 垂直居中后两颗按钮跟着错位。
+                        // 这里让气泡测出 0×0、按底边对齐到按钮上方 8dp 绘制，布局完全不受影响。
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = hintVisible,
+                            enter = androidx.compose.animation.fadeIn(
+                                androidx.compose.animation.core.tween(180),
+                            ),
+                            exit = androidx.compose.animation.fadeOut(
+                                androidx.compose.animation.core.tween(220),
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .then(
+                                    Modifier.layout { measurable, constraints ->
+                                        // 用父给的约束量气泡（拿到真实宽度），但上报 0×0
+                                        val p = measurable.measure(
+                                            constraints.copy(minWidth = 0, minHeight = 0),
+                                        )
+                                        val gap = 8.dp.roundToPx()
+                                        layout(0, 0) {
+                                            p.placeRelative(0, -p.height - gap)
+                                        }
+                                    },
+                                ),
+                        ) {
+                            // v0.6.58（用户需求 2026-12-05）：气泡要有**指向按钮的尖尖**。
+                            // 结构 = Column(气泡卡片 + 尖角)，尖角用 Canvas 画三角：
+                            // 底边贴着卡片下沿、尖头朝下，横向对齐到按钮中心（按钮 40dp，
+                            // 气泡从按钮左缘起画，所以尖角 x = 20dp 处）。
+                            Column(Modifier.widthIn(max = 210.dp)) {
+                                Column(
+                                    Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xE6141416))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                ) {
+                                    Text(
+                                        I18n.t("点这里可以进入水印编辑器"),
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        I18n.t("不再提示"),
+                                        color = Color(0xFF7FB3FF),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .clickable {
+                                                hintVisible = false
+                                                vm.dismissEditHintForever()
+                                            }
+                                            .padding(vertical = 2.dp, horizontal = 2.dp),
+                                    )
+                                }
+                                // 尖角：宽 14dp、高 7dp 的等腰三角，尖端朝下指向按钮中心
+                                val tailColor = Color(0xE6141416)
+                                Canvas(Modifier.width(40.dp).height(7.dp)) {
+                                    val cx = 20.dp.toPx()
+                                    val hw = 7.dp.toPx()
+                                    val path = Path().apply {
+                                        moveTo(cx - hw, 0f)
+                                        lineTo(cx + hw, 0f)
+                                        lineTo(cx, size.height)
+                                        close()
+                                    }
+                                    drawPath(path, tailColor)
+                                }
+                            }
+                        }
                     }
                 } else {
                     // 无编辑入口的调用方：右下角撤销单钮钉右下（保持白框内右下角位置）

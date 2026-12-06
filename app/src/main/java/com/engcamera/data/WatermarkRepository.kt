@@ -69,6 +69,12 @@ class WatermarkRepository(private val context: Context) {
     // 按 label 存（分辨率字符串跨重启稳定），空串 = 未设置过（首次启动仍落最高档）
     private val photoQualityKey = stringPreferencesKey("photo_quality_label")
     private val videoQualityKey = stringPreferencesKey("video_quality_label")
+    // 全屏水印（v0.6.55，用户需求 2026-12-04）：全局一份、不分工程组
+    private val fullScreenWatermarkKey = stringPreferencesKey("full_screen_watermark_v1")
+    // 位置搜索历史（v0.6.55，用户需求 2026-12-04）：最近搜索的地点文本，最多 20 条
+    private val placeSearchHistoryKey = stringPreferencesKey("place_search_history_v1")
+    // 确认页水印编辑引导气泡「不再提示」（v0.6.56，用户需求 2026-12-05）
+    private val editHintDismissedKey = booleanPreferencesKey("confirm_edit_hint_dismissed")
 
     private val _state = MutableStateFlow(WatermarkState())
     val state: StateFlow<WatermarkState> = _state.asStateFlow()
@@ -144,6 +150,74 @@ class WatermarkRepository(private val context: Context) {
     /** 后摄镜像（v0.6.52）：关（默认）=不镜像；开=取景器与成片一起左右翻 */
     private val _backMirror = MutableStateFlow(false)
     val backMirror: StateFlow<Boolean> = _backMirror.asStateFlow()
+
+    /**
+     * 全屏水印（v0.6.55，用户需求 2026-12-04）：铺满画面的斜向平铺文字，默认关。
+     * 全局一份、不分工程组；渲染侧同步读取 [FullScreenWatermarkStore]。
+     */
+    private val _fullScreenWatermark = MutableStateFlow(FullScreenWatermark())
+    val fullScreenWatermark: StateFlow<FullScreenWatermark> = _fullScreenWatermark.asStateFlow()
+
+    /** 更新全屏水印（每帧调参都写内存 + 同步给渲染侧；落盘由调用方防抖） */
+    fun setFullScreenWatermark(value: FullScreenWatermark, persist: Boolean = true) {
+        _fullScreenWatermark.value = value
+        FullScreenWatermarkStore.set(value)
+        if (persist) {
+            scope.launch {
+                context.appDataStore.edit { it[fullScreenWatermarkKey] = json.encodeToString(value) }
+            }
+        }
+    }
+
+    /** 全屏水印立即落盘（滑杆防抖用） */
+    suspend fun persistFullScreenWatermark() {
+        context.appDataStore.edit {
+            it[fullScreenWatermarkKey] = json.encodeToString(_fullScreenWatermark.value)
+        }
+    }
+
+    /**
+     * 位置搜索历史（v0.6.55，用户需求 2026-12-04）：最近选中的地点，最多 20 条、新在前。
+     * 输入框为空时弹窗展示，右侧圆形 X 逐条删除。
+     */
+    private val _placeSearchHistory = MutableStateFlow<List<String>>(emptyList())
+    val placeSearchHistory: StateFlow<List<String>> = _placeSearchHistory.asStateFlow()
+
+    fun rememberPlaceSearch(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        val next = (listOf(t) + _placeSearchHistory.value.filter { it != t }).take(20)
+        _placeSearchHistory.value = next
+        scope.launch {
+            context.appDataStore.edit {
+                it[placeSearchHistoryKey] = json.encodeToString(next)
+            }
+        }
+    }
+
+    fun removePlaceSearch(text: String) {
+        val next = _placeSearchHistory.value.filter { it != text }
+        _placeSearchHistory.value = next
+        scope.launch {
+            context.appDataStore.edit {
+                it[placeSearchHistoryKey] = json.encodeToString(next)
+            }
+        }
+    }
+
+    /**
+     * 确认/标注页左下角编辑按钮的引导气泡是否已被「不再提示」（v0.6.56）。
+     * 默认 false = 还没提示过；用户点「不再提示」后置 true，永久不再弹。
+     */
+    private val _editHintDismissed = MutableStateFlow(false)
+    val editHintDismissed: StateFlow<Boolean> = _editHintDismissed.asStateFlow()
+
+    fun dismissEditHint() {
+        _editHintDismissed.value = true
+        scope.launch {
+            context.appDataStore.edit { it[editHintDismissedKey] = true }
+        }
+    }
 
     /** 外观主题：跟随系统 / 日间 / 夜间（默认跟随系统） */
     private val _themeMode = MutableStateFlow(ThemeMode.SYSTEM)
@@ -265,6 +339,22 @@ class WatermarkRepository(private val context: Context) {
             _levelGauge.value = context.appDataStore.data.first()[levelGaugeKey] ?: false
             _frontMirror.value = context.appDataStore.data.first()[frontMirrorKey] ?: false
             _backMirror.value = context.appDataStore.data.first()[backMirrorKey] ?: false
+            // 全屏水印（v0.6.55）：读盘后同步给渲染侧（烧录线程同步读 Store）
+            context.appDataStore.data.first()[fullScreenWatermarkKey]?.let { raw ->
+                runCatching { json.decodeFromString<FullScreenWatermark>(raw) }
+                    .getOrNull()?.let {
+                        _fullScreenWatermark.value = it
+                        FullScreenWatermarkStore.set(it)
+                    }
+            }
+            // 位置搜索历史（v0.6.55）
+            context.appDataStore.data.first()[placeSearchHistoryKey]?.let { raw ->
+                runCatching { json.decodeFromString<List<String>>(raw) }
+                    .getOrNull()?.let { _placeSearchHistory.value = it }
+            }
+            // 确认页编辑引导气泡「不再提示」（v0.6.56）
+            _editHintDismissed.value =
+                context.appDataStore.data.first()[editHintDismissedKey] ?: false
             _themeMode.value = context.appDataStore.data.first()[themeModeKey]
                 ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM
