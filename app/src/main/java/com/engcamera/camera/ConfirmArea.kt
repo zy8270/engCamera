@@ -679,11 +679,19 @@ internal fun AnnotationFrame(
             // 右下=撤销（原右上角下移）。长按撤销=放大(2.5x)/回正切换（隐藏入口保留）。
             val wmEditCur by androidx.compose.runtime.rememberUpdatedState(onEditWatermark)
             // 引导气泡（v0.6.56，用户需求 2026-12-05）：进入确认/标注页时在编辑按钮
-            // 上方弹一个半透明气泡说明入口，3 秒后自动消失；「不再提示」永久关闭
+            // 上方弹一个半透明气泡说明入口，3 秒后自动消失；「不再提示」永久关闭。
+            //
+            // v0.6.62（用户需求 2026-12-09）：**每次启动 app 只提示一次**，不再每拍一张都弹。
+            // 用户原话：「拍照标注的提示也改成每次启动 app 也只提示一次，不要每次拍照都弹。
+            // 下次启动 app 就再只展示 3 秒，只有点击了不再提示就永远都不显示了」。
+            // 两级条件：①没点过「不再提示」（持久化）；②本次启动还没展示过（HintSession，内存）。
             val hintDismissed by vm.editHintDismissed.collectAsState()
             var hintVisible by remember { mutableStateOf(false) }
             LaunchedEffect(hintDismissed, wmEditCur) {
-                if (!hintDismissed && wmEditCur != null) {
+                if (!hintDismissed && wmEditCur != null &&
+                    !com.engcamera.util.HintSession.editButtonShown.value
+                ) {
+                    com.engcamera.util.HintSession.editButtonShown.value = true
                     hintVisible = true
                     kotlinx.coroutines.delay(3000)
                     hintVisible = false

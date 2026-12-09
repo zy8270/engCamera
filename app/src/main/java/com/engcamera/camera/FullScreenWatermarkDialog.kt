@@ -57,8 +57,9 @@ import kotlin.math.roundToInt
 /**
  * 全屏水印设置面板（v0.6.55，用户需求 2026-12-04）。
  *
- * 版面按用户指定的顺序：预览 → 开关 → 折叠的「文字选项」（密度/行间距/词间距/角度四个
- * 拖动条）→ 文字 input → 字号与颜色 → 底部 重置/取消/确定。
+ * 版面顺序（v0.6.62，用户需求 2026-12-08 明确指定）：预览 → ①开关 →
+ * ②「保留一张无水印照片」开关 → ③文字 → ④字体大小 → ⑤颜色 →
+ * ⑥折叠的「其他文字选项」（密度/行间距/词间距/角度/透明度）→ 底部 重置/取消/确定。
  *
  * 面板内改动全部走本地草稿：点「确定」才生效并落盘，「取消」原样丢弃——避免用户
  * 边拖边改把取景器搅乱又没法反悔。
@@ -165,17 +166,87 @@ fun FullScreenWatermarkDialog(
                     )
                 }
 
-                // ---------- ② 折叠的「文字选项」（四个拖动条） ----------
+                // ---------- ② 是否保留一张没有全屏水印的照片 ----------
+                // v0.6.62（用户需求 2026-12-08）：默认开。开了之后每张照片多存一张
+                // 「只有拍摄水印、没有全屏平铺」的成片（语义同"标注后保存两张"）。
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            I18n.t("保留一张无全屏水印照片"),
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            I18n.t("相册里多存一张只有普通水印的照片，方便另作他用"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = draft.keepCleanCopy,
+                        onCheckedChange = { draft = draft.copy(keepCleanCopy = it) },
+                    )
+                }
+
+                // ---------- ③ 文字 ----------
+                OutlinedTextField(
+                    value = draft.text,
+                    onValueChange = { draft = draft.copy(text = it) },
+                    label = { Text(I18n.t("文字")) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                // ---------- ④ 字体大小 ----------
+                FsSlider(
+                    label = I18n.t("字体大小"),
+                    valueText = String.format(java.util.Locale.US, "%.1f%%", fontPercent),
+                    value = draft.fontSizeRatio,
+                    range = 0.02f..0.12f,
+                    onValueChange = { draft = draft.copy(fontSizeRatio = it) },
+                )
+
+                // ---------- ⑤ 颜色 ----------
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        I18n.t("颜色"),
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    // 色块即入口：带棋盘格的半透明预览太复杂，这里用纯色块 + 边框即可
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color(draft.color.toInt()))
+                            .border(1.5.dp, MaterialTheme.colorScheme.onSurfaceVariant, CircleShape)
+                            .clickable { showColorPicker = true },
+                    )
+                }
+
+                // ---------- ⑥ 折叠的「其他文字选项」（密度/行间距/词间距/角度/透明度） ----------
+                // v0.6.64（用户反馈 2026-12-08）：标题文字的左边距必须与上方「字体大小」
+                // 「颜色」「文字」等**完全对齐**。原来这一行自己带了 horizontal = 4.dp 的内边距，
+                // 标题被推右 4dp（展开后的滑杆又额外 +4dp），肉眼就是"差了几个像素"。
+                // 现在：行内不再加水平内边距，展开内容也不缩进——整组与上面同一条左基线。
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { optionsExpanded = !optionsExpanded }
-                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                        .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        I18n.t("文字选项"),
+                        I18n.t("其他文字选项"),
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
@@ -189,7 +260,6 @@ fun FullScreenWatermarkDialog(
                 }
                 if (optionsExpanded) {
                     Column(
-                        Modifier.padding(start = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         FsSlider(
@@ -236,52 +306,18 @@ fun FullScreenWatermarkDialog(
                         )
                     }
                 }
-
-                // ---------- ③ 文字 ----------
-                OutlinedTextField(
-                    value = draft.text,
-                    onValueChange = { draft = draft.copy(text = it) },
-                    label = { Text(I18n.t("文字")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                // ---------- ④ 字号与颜色 ----------
-                FsSlider(
-                    label = I18n.t("字体大小"),
-                    valueText = String.format(java.util.Locale.US, "%.1f%%", fontPercent),
-                    value = draft.fontSizeRatio,
-                    range = 0.02f..0.12f,
-                    onValueChange = { draft = draft.copy(fontSizeRatio = it) },
-                )
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        I18n.t("颜色"),
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    // 色块即入口：带棋盘格的半透明预览太复杂，这里用纯色块 + 边框即可
-                    Box(
-                        Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(Color(draft.color.toInt()))
-                            .border(1.5.dp, MaterialTheme.colorScheme.onSurfaceVariant, CircleShape)
-                            .clickable { showColorPicker = true },
-                    )
-                }
             }
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 // 重置：回出厂默认（灰半透明、30°、3 列），但保留开关状态——
-                // 用户点重置是想"恢复观感"，不是想把功能关掉
+                // 用户点重置是想"恢复观感"，不是想把功能关掉；「保留无水印照片」
+                // 同理（那是存盘策略不是观感），一并保留
                 TextButton(onClick = {
-                    draft = FullScreenWatermark.DEFAULTS.copy(enabled = draft.enabled)
+                    draft = FullScreenWatermark.DEFAULTS.copy(
+                        enabled = draft.enabled,
+                        keepCleanCopy = draft.keepCleanCopy,
+                    )
                 }) { Text(I18n.t("重置")) }
                 TextButton(onClick = onDismiss) { Text(I18n.t("取消")) }
                 TextButton(onClick = { onConfirm(draft) }) { Text(I18n.t("确定")) }

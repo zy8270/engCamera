@@ -38,6 +38,7 @@ object TemplateHtml {
         timeFormat: String,
         addressOrder: String = AddressParts.DEFAULT_ORDER,
         addressHidden: String = AddressParts.DEFAULT_HIDDEN,
+        addressDotSep: Boolean = false,
     ): String {
         val text = when (f.type) {
             // 时间格式（v0.6.18）：与原生渲染同规则（网页模板都是"时间整串"渲染）
@@ -51,7 +52,10 @@ object TemplateHtml {
             FieldType.LOCATION -> f.value.ifBlank {
                 val parts = dynamic.addressParts
                 if (parts.hasStructured() || parts.hasCoords()) {
-                    assembleAddress(parts, addressOrder, addressHidden, showCoords = showLatLng)
+                    assembleAddress(
+                        parts, addressOrder, addressHidden,
+                        showCoords = showLatLng, dotSep = addressDotSep,
+                    )
                 } else {
                     dynamic.location.ifBlank { com.engcamera.i18n.I18n.t("未获取定位") }
                 }
@@ -62,6 +66,8 @@ object TemplateHtml {
             }
             // 盾牌验证行（v0.6.42）：与原生渲染同规则，留空显示本地化默认文案
             FieldType.VERIFY -> f.value.ifBlank { com.engcamera.i18n.I18n.t("已验证照片真实性") }
+            // 图片水印（v0.6.63）：没有文字内容
+            FieldType.IMAGE -> ""
             else -> f.value
         }
         // 天气 emoji 开关：文本值随开关变化，cacheKey 的 values 部分自动失效触发重渲
@@ -76,7 +82,7 @@ object TemplateHtml {
         val f = state.fields.firstOrNull { it.type == type && it.enabled } ?: return label
         return fieldValue(
             f, dynamic, state.style.weatherEmoji, state.style.showLatLng, state.style.timeFormat,
-            state.style.addressOrder, state.style.addressHidden,
+            state.style.addressOrder, state.style.addressHidden, state.style.addressDotSep,
         ).ifBlank { label }
     }
 
@@ -96,6 +102,9 @@ object TemplateHtml {
             .replace("{ACCENT}", accent)
         val enabledTypes = state.fields.filter { it.enabled }.map { it.type }.toSet()
         for (type in FieldType.entries) {
+            // 图片水印（v0.6.63）：不进 HTML（图片由 ImageWatermark 单独贴上去）。
+            // 跳过整轮——否则 {{IMAGE}} 占位符会被 valueOf 的 ifBlank 兜成标签「图片」
+            if (type == FieldType.IMAGE) continue
             if (type in enabledTypes) {
                 val label = state.fields.firstOrNull { it.type == type && it.enabled }?.label ?: type.name
                 body = replacePlaceholder(body, type.name, escape(valueOf(type, label, state, dynamic)))
@@ -135,7 +144,9 @@ object TemplateHtml {
             if (f.enabled && f.type !in firstEnabledByType) firstEnabledByType[f.type] = f
         }
         val extra = state.fields.filter { f ->
-            f.enabled && !f.isTitle &&
+            // 图片水印（v0.6.63）不是文字：图片由 ImageWatermark 单独贴到照片上，
+            // 绝不能在这里被注入成一行空文字
+            f.enabled && f.type != FieldType.IMAGE && !f.isTitle &&
                 !(f.type in placeholderTypes && firstEnabledByType[f.type]?.id == f.id)
         }
         if (extra.isEmpty()) return body.replace(EXTRA_MARKER, "")
@@ -143,7 +154,7 @@ object TemplateHtml {
             val text = escape(
                 fieldValue(
                     f, dynamic, state.style.weatherEmoji, state.style.showLatLng, state.style.timeFormat,
-                    state.style.addressOrder, state.style.addressHidden,
+                    state.style.addressOrder, state.style.addressHidden, state.style.addressDotSep,
                 ),
             )
             // 标签随界面语言（与原生渲染同规则）
@@ -171,6 +182,8 @@ object TemplateHtml {
         val seen = mutableSetOf<FieldType>()
         for (m in Regex("\\{\\{\\s*([A-Z_]+)((?:\\|[^}]*)?)\\s*\\}\\}").findAll(html)) {
             val type = FieldType.entries.firstOrNull { it.name == m.groupValues[1] } ?: continue
+            // 图片水印（v0.6.63）不是文字字段，网页模板不支持它——忽略这个占位符
+            if (type == FieldType.IMAGE) continue
             if (!seen.add(type)) continue
             var label = when (type) {
                 FieldType.PROJECT_NAME -> "工程名称"

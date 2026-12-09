@@ -135,6 +135,7 @@ object PlaceSearch {
                 order = style.addressOrder,
                 hidden = style.addressHidden,
                 showCoords = style.showLatLng,
+                dotSep = style.addressDotSep,
             )
             if (text.isNotBlank()) {
                 out += Result(text, reverse.city, myLat, myLon, 0.0, reverse)
@@ -209,6 +210,7 @@ object PlaceSearch {
                 order = style.addressOrder,
                 hidden = style.addressHidden,
                 showCoords = style.showLatLng,
+                dotSep = style.addressDotSep,
             )
             if (text.isBlank()) continue
 

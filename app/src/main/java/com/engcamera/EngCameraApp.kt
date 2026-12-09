@@ -15,6 +15,8 @@ class EngCameraApp : Application() {
         com.engcamera.util.BrandLogo.init(this)
         // 右下角品牌角标的导入图片存储（同上：渲染器拿不到 Context）
         com.engcamera.util.BrandBadgeImage.init(this)
+        // 图片水印的导入图片存储（v0.6.63：同上契约，渲染器无 Context）
+        com.engcamera.util.WatermarkImageStore.init(this)
         // 巡逻模板时间字体 Bahnschrift 预热（同上：渲染器拿不到 Context）
         com.engcamera.watermark.WatermarkRenderer.ensureFonts(this)
     }

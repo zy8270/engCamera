@@ -366,17 +366,41 @@ fun CameraScreen(
         }
     }
 
+    // ---------- 图片水印选中态（v0.6.65，用户需求 2026-12-08） ----------
+    // 用户要求「点击手机屏幕任意位置（除了该图片）都隐藏边框线和操作按钮」。
+    // 原来选中态在 PreviewArea 内部、只挂在 3:4 取景框的 tap 上——点底部快门区、
+    // 顶栏、页面空白处都不会收起。现在提升到本页根级：根节点 Initial pass 只观察
+    // 不消费，抬手时若这一轮按下没落在图片/手柄上，就取消选中。
+    var selectedImageId by remember { mutableStateOf<String?>(null) }
+    // 本轮按下是否落在图片/手柄上（图片层/手柄在手势 down 时置真）
+    val imageTouchGuard = remember { androidx.compose.runtime.mutableStateOf(false) }
+
     Box(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             // 用户操作观测（只观察不消费，Initial 阶段父级先拿到事件）：
-            // 录像屏保据此重置空闲计时，任意触摸即退出屏保
+            // 录像屏保据此重置空闲计时，任意触摸即退出屏保；
+            // v0.6.65 起顺带收敛图片水印的选中框（见上方 selectedImageId 注释）。
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
-                        awaitPointerEvent(PointerEventPass.Initial)
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
                         vm.notifyUserInteraction()
+                        val pressed = event.changes.any { it.pressed }
+                        // 手势的第一根手指按下（此前没有任何指针是按下的）→ 先假定「不在图片上」。
+                        // 图片层/手柄在 Main pass 命中时会置真——Initial 先于 Main 走到子节点，
+                        // 顺序正好。用按下沿而不是 tracking 标志：上一轮若被系统取消（收不到
+                        // 抬手）也不会把标记卡在 true；用 all 而不是 any：拖动中落下第二根手指
+                        // 不算新手势，不能把标记清掉。
+                        if (pressed && event.changes.none { it.previousPressed }) {
+                            imageTouchGuard.value = false
+                        }
+                        if (!pressed) {
+                            // 抬手：这一轮没落在图片/手柄上 → 收起边框拉杆
+                            if (!imageTouchGuard.value) selectedImageId = null
+                            imageTouchGuard.value = false
+                        }
                     }
                 }
             },
@@ -1010,6 +1034,10 @@ fun CameraScreen(
                         // 相机重新拉起期间顶住取景器（v0.6.61）：复用进编辑器时截的
                         // 那一帧（与编辑器顶部预览同源），拷出的副本由本页自己回收
                         frozenFrame = frozenFrame,
+                        // 图片水印选中态提升到页根（v0.6.65）：点屏幕任意位置都能收起
+                        selectedImageId = selectedImageId,
+                        onSelectImage = { selectedImageId = it },
+                        onImageTouch = { imageTouchGuard.value = true },
                     )
                 }
 
@@ -2734,14 +2762,41 @@ private fun PreviewArea(
     // 相机重新拉起期间顶住取景器的冻结帧（v0.6.61）：非空时盖在 PreviewView 之上，
     // 与编辑器顶部预览复用同一张截帧缓存
     frozenFrame: Bitmap? = null,
+    // 图片水印选中态（v0.6.65）：**由页根持有**——用户要求点屏幕任意位置（除图片外）
+    // 都收起边框拉杆，选中态必须活在整页范围内，不能只属于 3:4 取景框
+    selectedImageId: String? = null,
+    onSelectImage: (String?) -> Unit = {},
+    /** 图片/手柄上的按下 → 告诉页根的观察器「这一轮别收起选中」 */
+    onImageTouch: () -> Unit = {},
 ) {
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    // 图片水印交互（v0.6.63，用户需求 2026-12-08）：默认不显示边框拉杆，点按/拖动图片
+    // 才选中并显示；点其它任意位置收起。删除走二次确认（会丢数据）。
+    var pendingDeleteImage by remember { mutableStateOf<com.engcamera.data.WatermarkField?>(null) }
+    // 拉杆引导气泡的「不再提示」（v0.6.62，用户需求 2026-12-09）：持久化 + 本次启动只提示一次
+    val imageHandleHintDismissed by vm.imageHandleHintDismissed.collectAsState()
+    // 只以选中 id 作 key：两个回调都只写页根的 MutableState，重组合后旧闭包依然正确
+    val imageInteraction = remember(selectedImageId, imageHandleHintDismissed) {
+        com.engcamera.watermark.ImageInteraction(
+            selectedId = selectedImageId,
+            onSelect = onSelectImage,
+            onChange = { vm.updateImageField(it) },
+            onCommit = { vm.commitImageField() },
+            onRequestDelete = { pendingDeleteImage = it },
+            onTouch = onImageTouch,
+            hintDismissed = imageHandleHintDismissed,
+            onDismissHint = { vm.dismissImageHandleHintForever() },
+        )
+    }
     Box(
         modifier
             .aspectRatio(3f / 4f)
             // 空白预览区点击对焦测光；水印块自身的点击（进编辑器）在其手势层被消费，不会到这里
             .pointerInput(mirrored) {
                 detectTapGestures { pos ->
+                    // 点空白处 = 取消图片选中（页根的观察器也会在抬手时兜一次，
+                    // 这里显式清是为了「点水印块以外的地方」立刻生效，不等抬手）
+                    onSelectImage(null)
                     // 取景器被 scaleX=-1 翻过时，屏幕上看到的点对应预览控件内的对称点
                     val target = if (mirrored) {
                         Offset(if (size.width > 0) size.width - pos.x else pos.x, pos.y)
@@ -2813,8 +2868,19 @@ private fun PreviewArea(
             state = effective,
             dynamic = dynamic,
             rotationDeg = effective.rotationDeg,
-            onTap = onOpenEditor,
-            onDrag = { dx, dy -> vm.onDragWatermark(dx, dy) },
+            // 点水印块进编辑器时顺手收起图片选中框（否则回来还留着边框拉杆）
+            onTap = {
+                onSelectImage(null)
+                onOpenEditor()
+            },
+            // 拖动水印块也收起图片选中框（"点击或操作其他任意位置时消失"）。
+            // 拖动期间图片被冻结（不跟手，用户要求「主水印拖动时单独动」），
+            // 松手时把图片重挂到新块几何上（v0.6.70）
+            onDrag = { dx, dy ->
+                onSelectImage(null)
+                vm.onDragWatermark(dx, dy)
+            },
+            onDragEnd = { abs, finalBlock, w, h, basis -> vm.reattachImages(abs, finalBlock, w, h, basis) },
             modifier = Modifier.fillMaxSize(),
             backdropProvider = backdropProvider,
             // 液态玻璃：库 LiquidGlassView 直接采样相机预览。冻结帧顶画面期间相机已
@@ -2827,7 +2893,27 @@ private fun PreviewArea(
             // 的"不铺 app 界面"）：用户在取景时就该看到成片会是什么样——包括这层底纹。
             // 它只画在取景画面区域内（本浮层 = 取景框），不会溢到快门/按钮等 app UI 上。
             showFullScreenWatermark = true,
+            // 图片水印（v0.6.63）：取景器里可点选/拖动/旋转缩放
+            imageInteraction = imageInteraction,
         )
+        // 图片删除二次确认（v0.6.63，用户拍板：会丢数据必须确认）
+        pendingDeleteImage?.let { victim ->
+            AlertDialog(
+                onDismissRequest = { pendingDeleteImage = null },
+                title = { Text(I18n.t("删除这张图片？")) },
+                text = { Text(I18n.t("将把这张图片水印从当前工程里移除，删除后需要重新从相册选择。")) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        vm.removeImageField(victim.id)
+                        if (selectedImageId == victim.id) onSelectImage(null)
+                        pendingDeleteImage = null
+                    }) { Text(I18n.t("删除"), color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteImage = null }) { Text(I18n.t("取消")) }
+                },
+            )
+        }
         // 快门闪黑：拍照成功（文件已写入）瞬间的机械快门式强反馈——立即压暗、短暂停留、
         // 快速抬起；纯 UI 动画不阻塞烧录保存，连拍时新计数直接重启本轮动画
         val shutterTick = ui.shutterTick

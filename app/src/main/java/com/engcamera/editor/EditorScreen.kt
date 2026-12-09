@@ -282,6 +282,8 @@ fun EditorScreen(
     }
 
     var editingField by remember { mutableStateOf<WatermarkField?>(null) }
+    // 图片字段的编辑对话框（v0.6.63）：走独立的图片形态，不复用文字对话框
+    var editingImageField by remember { mutableStateOf<WatermarkField?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showProjectGroups by remember { mutableStateOf(false) }
     var showTemplates by remember { mutableStateOf(false) }
@@ -293,6 +295,7 @@ fun EditorScreen(
     LaunchedEffect(closeAllDialogs) {
         if (closeAllDialogs) {
             editingField = null
+            editingImageField = null
             showAddDialog = false
             showProjectGroups = false
             showTemplates = false
@@ -560,13 +563,24 @@ fun EditorScreen(
                             )
                             if (cameraBound.value) {
                                 com.engcamera.watermark.WatermarkOverlay(
-                                    state = state.copy(anchorX = 0.5f, anchorY = 0.5f),
+                                    // 不再强制居中：图片存的是**相对水印块**的偏移，
+                                    // 块被强行挪到画面中心会让图片跟着偏，与外面取景器不一致
+                                    // （用户 2026-12-09：「该是什么位置就是什么」）
+                                    state = state,
                                     dynamic = dynamic,
                                     rotationDeg = rotationDeg,
                                     onTap = { showTemplates = true },
                                     onDrag = { _, _ -> }, // 禁止拖动：居中纯展示
                                     modifier = Modifier.fillMaxSize(),
                                     glassSource = cameraPreviewView,
+                                    // v0.6.77（用户 2026-12-09 拍板）：编辑器预览**不显示图片水印**。
+                                    // 预览框宽扁（1080×450），与取景器（1280×1707）不同构，图片的
+                                    // 相对位置在那里怎么调都对不齐 ——「干脆不显示了，看着不烧心」。
+                                    // 图片在取景器里调、在成片里烧录，都不受影响。
+                                    showImageWatermarks = false,
+                                    // ⚠ 不要传 scaleByShortSide：预览框宽扁（1080×400），
+                                    // 按短边缩放会把**主水印本身缩小**（用户 2026-12-09 明确
+                                    // 「不要把水印缩小」）。主水印保持按宽度基准。
                                 )
                             }
                         }
@@ -604,12 +618,15 @@ fun EditorScreen(
                                 provider
                             }
                         com.engcamera.watermark.WatermarkOverlay(
-                            state = state.copy(anchorX = 0.5f, anchorY = 0.5f),
+                            state = state,
                             dynamic = dynamic,
                             rotationDeg = rotationDeg,
                             onTap = { showTemplates = true },
                             onDrag = { _, _ -> }, // 静态预览纯展示，禁止拖动
                             modifier = Modifier.fillMaxSize(),
+                            // v0.6.77：静态预览同样不显示图片水印（与相机预览分支一致）
+                            showImageWatermarks = false,
+                            // 同相机预览分支：v0.6.76 起图片位置不按画布钳位，与取景器同构
                             backdropProvider = if (useBackdrop && frame != null) {
                                 // 采样源必须跟随实际显示的背景（v226）：截帧不可用时
                                 // 背景已回落几何图案，采样仍取 null 会让玻璃只剩占位底
@@ -705,7 +722,11 @@ fun EditorScreen(
                         offsetY = if (isDragging) dragOffset else 0f,
                         elevated = isDragging,
                         onToggle = { vm.setEnabled(field.id, !field.enabled) },
-                        onEdit = { editingField = field },
+                        onEdit = {
+                            // 图片字段（v0.6.63）走图片对话框；文字字段走原对话框
+                            if (field.type == FieldType.IMAGE) editingImageField = field
+                            else editingField = field
+                        },
                         onDelete = { vm.remove(field.id) },
                         modifier = Modifier
                             .zIndex(if (isDragging) 1f else 0f)
@@ -821,6 +842,8 @@ fun EditorScreen(
             // 地址选项（v0.6.21，Issue #3）：层级顺序与隐藏项，同步到所有模板的水印
             addressOrder = state.style.addressOrder,
             addressHidden = state.style.addressHidden,
+            // v0.6.62：今日·打卡2 的地址用「 · 」分隔，对话框里的预填/预览也要同口径
+            addressDotSep = state.style.addressDotSep,
             addressParts = dynamic.addressParts,
             onAddressOrderChange = { vm.setAddressOrder(it) },
             onAddressHiddenChange = { vm.setAddressHidden(it) },
@@ -860,11 +883,36 @@ fun EditorScreen(
         )
     }
 
+    editingImageField?.let { field ->
+        AddFieldDialog(
+            onDismiss = { editingImageField = null },
+            onSaveImage = { uri, cb -> vm.saveImageForField(uri, cb) },
+            onConfirmText = { _, _, _ ->
+                // 编辑已有图片字段时不会走到这里（图片形态只有 onConfirmImage / onResetToText）
+                editingImageField = null
+            },
+            onConfirmImage = { updated ->
+                vm.updateImageField(updated)
+                editingImageField = null
+            },
+            existingImage = field,
+            onResetToText = { f ->
+                vm.resetImageFieldToText(f)
+                editingImageField = null
+            },
+        )
+    }
+
     if (showAddDialog) {
         AddFieldDialog(
             onDismiss = { showAddDialog = false },
-            onConfirm = { type, label, value ->
+            onSaveImage = { uri, cb -> vm.saveImageForField(uri, cb) },
+            onConfirmText = { type, label, value ->
                 vm.addField(type, label, value)
+                showAddDialog = false
+            },
+            onConfirmImage = { field ->
+                vm.addImageField(field)
                 showAddDialog = false
             },
         )
@@ -1467,6 +1515,13 @@ private fun FieldRow(
                             FieldType.VERIFY -> I18n.t("默认：已验证照片真实性")
                             // 巡逻副标题（v0.6.51）：同上，留空=「执勤巡逻」
                             FieldType.SUBTITLE -> I18n.t("默认：执勤巡逻")
+                            // 图片水印（v0.6.63）：副行显示大小+位置，点开可改
+                            FieldType.IMAGE -> if (field.imageFile.isBlank()) {
+                                I18n.t("未选择图片")
+                            } else {
+                                I18n.t("图片水印") + " · " + "${(field.imageSize * 100).roundToInt()}%" +
+                                    " · " + "${field.imageOpacity}%"
+                            }
                             else -> I18n.t("未填写")
                         }
                     },
@@ -1614,6 +1669,8 @@ private fun EditFieldDialog(
     // v0.6.21 地址选项（Issue #3）：层级顺序与隐藏项
     addressOrder: String,
     addressHidden: String,
+    /** v0.6.62：地址层级之间用「 · 」分隔（今日·打卡2），对话框内预填/预览同口径 */
+    addressDotSep: Boolean,
     addressParts: AddressParts,
     onAddressOrderChange: (String) -> Unit,
     onAddressHiddenChange: (String) -> Unit,
@@ -1655,7 +1712,12 @@ private fun EditFieldDialog(
             field.type == FieldType.LOCATION && field.value.isBlank() ->
                 assembledLocation(
                     DynamicValues(location = autoLocation, addressParts = addressParts),
-                    WatermarkStyle(addressOrder = addressOrder, addressHidden = addressHidden, showLatLng = showLatLngOn),
+                    WatermarkStyle(
+                        addressOrder = addressOrder,
+                        addressHidden = addressHidden,
+                        showLatLng = showLatLngOn,
+                        addressDotSep = addressDotSep,
+                    ),
                 ) ?: autoLocation.takeIf { !isLocationPlaceholder(it) } ?: field.value
             field.type == FieldType.WEATHER && field.value.isBlank() ->
                 autoWeather.takeIf { it.isNotBlank() } ?: field.value
@@ -1766,6 +1828,7 @@ private fun EditFieldDialog(
                     addressOrder = addressOrder,
                     addressHidden = addressHidden,
                     showLatLng = showLatLngOn,
+                    addressDotSep = addressDotSep,
                 ),
             ) ?: autoLocation.takeIf { !isLocationPlaceholder(it) }
             // 程序回填：同时清掉自定义（v0.6.33，用户拍板"用户驱动 app 编辑输入框都要清自定义"）
@@ -2079,6 +2142,7 @@ private fun EditFieldDialog(
                         order = addressOrder,
                         hidden = addressHidden,
                         showCoords = showLatLngOn,
+                        dotSep = addressDotSep,
                         // v0.6.57：选中过搜索地点就用**那个地点**的层级做预览/重拼，
                         // 否则开关一改就跳回实时 GPS 地址（用户实测 2026-12-05）
                         addressParts = pickedParts ?: addressParts,
@@ -2316,6 +2380,8 @@ private fun AddressOptionsSection(
     order: String,
     hidden: String,
     showCoords: Boolean,
+    /** v0.6.62：层级之间用「 · 」分隔（今日·打卡2 的地址写法），预览要与成片同口径 */
+    dotSep: Boolean,
     addressParts: AddressParts,
     onOrderChange: (String) -> Unit,
     onHiddenChange: (String) -> Unit,
@@ -2345,6 +2411,7 @@ private fun AddressOptionsSection(
      */
     val currentAddressParts by rememberUpdatedState(addressParts)
     val currentOnAssembledChange by rememberUpdatedState(onAssembledChange)
+    val currentDotSep by rememberUpdatedState(dotSep)
 
     /** 把当前选项应用到输入框（改开关要实时看到结果） */
     fun preview(orderedNow: List<String>, hiddenNow: Set<String>, coordsOn: Boolean) {
@@ -2356,6 +2423,7 @@ private fun AddressOptionsSection(
                 order = orderedNow.joinToString(","),
                 hidden = hiddenNow.joinToString(","),
                 showCoords = coordsOn,
+                dotSep = currentDotSep,
             ),
         )
     }
@@ -3113,37 +3181,3 @@ private fun TimeFormatPickerDialog(
     )
 }
 
-@Composable
-private fun AddFieldDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (FieldType, String, String) -> Unit,
-) {
-    var label by remember { mutableStateOf("") }
-    var value by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(I18n.t("添加字段")) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = label,
-                    onValueChange = { label = it },
-                    label = { Text(I18n.t("标签（不填默认为备注）")) },
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { value = it },
-                    label = { Text(I18n.t("内容（可不填）")) },
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(FieldType.NOTE, label, value) }) { Text(I18n.t("添加")) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(I18n.t("取消")) }
-        },
-    )
-}

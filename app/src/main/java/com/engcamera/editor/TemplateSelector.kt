@@ -801,6 +801,12 @@ private fun SliderOptionRow(
         "logoSize" -> style.logoSize
         // 水印整体透明度（v0.6.17，10~100 整数百分比）
         "overallOpacity" -> style.overallOpacity.toFloat()
+        // 今日·打卡2 备注字号（v0.6.62，占画面宽比例）
+        "noteFontSize" -> style.noteFontSize
+        // 今日·打卡2 备注行间距（v0.6.64，占画面宽比例）
+        "noteGap" -> style.noteGap
+        // 今日·打卡2 水印宽度 / 换行点（v0.6.65，占画面宽比例）
+        "wrapWidthRatio" -> style.wrapWidthRatio
         else -> opt.min
     }
     val display = when (opt.key) {
@@ -810,6 +816,8 @@ private fun SliderOptionRow(
             "×" + "%.1f".format(current)
         // 液态玻璃圆角：占短边百分比 0~50（50%=正半圆封顶，默认 15%）
         "glassCornerRadius" -> "${current.roundToInt()}%"
+        // 备注字号（v0.6.62）：比例值换算成百分比显示，与字号拉杆同口径
+        "noteFontSize", "noteGap", "wrapWidthRatio" -> "%.1f%%".format(current * 100)
         // 液态玻璃库参数：dp/半径类按原始数值显示（标签已带单位）
         "glassRefractionHeight", "glassRefractionOffset", "glassBlurRadius" ->
             "${current.roundToInt()}"

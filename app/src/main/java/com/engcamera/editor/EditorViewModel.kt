@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 class EditorViewModel(app: Application) : AndroidViewModel(app),
     com.engcamera.projectgroup.ProjectGroupHandler {
@@ -304,6 +305,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
                 "logoSize" -> s.style.copy(logoSize = value.coerceIn(0.08f, 0.5f))
                 // v0.6.17 水印整体透明度（所有模板通用，10~100%）
                 "overallOpacity" -> s.style.copy(overallOpacity = value.toInt().coerceIn(10, 100))
+                // v0.6.62 今日·打卡2 备注字号（占画面宽比例）
+                "noteFontSize" -> s.style.copy(noteFontSize = value.coerceIn(0.02f, 0.08f))
+                // v0.6.64 今日·打卡2 备注与下方三行的间距（占画面宽比例）
+                "noteGap" -> s.style.copy(noteGap = value.coerceIn(0f, 0.2f))
+                // v0.6.65 今日·打卡2 水印宽度 / 换行点（占画面宽比例）
+                "wrapWidthRatio" -> s.style.copy(wrapWidthRatio = value.coerceIn(0.5f, 1f))
                 else -> s.style
             }
             s.copy(style = st)
@@ -427,6 +434,70 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
             )
         }
         repo.rememberFieldValue(finalLabel, value)
+    }
+
+    // ---------- 图片水印（v0.6.63，用户需求 2026-12-08） ----------
+
+    /**
+     * 选图存盘并回填（对话框用）。IO 在后台协程，回调在主线程：
+     * 返回 (文件名, 建议大小比例)——比例按「长边 < 短边 20% 放大、> 40% 缩小」自动归一。
+     * 失败时回调空文件名（对话框据此收起加载态，不能让「正在读取图片…」卡住）。
+     */
+    fun saveImageForField(uri: android.net.Uri, onSaved: (String, Float) -> Unit) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val name = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.engcamera.util.WatermarkImageStore.save(ctx, uri)
+            }
+            if (name == null) {
+                onSaved("", 0f)
+                return@launch
+            }
+            // 取景器短边 = 屏幕宽（取景框 3:4 铺满屏宽）
+            val dm = ctx.resources.displayMetrics
+            val shortSide = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
+            // ⚠ 必须用**原图**长边：落盘时降采样到 2048，用降采样尺寸会把小图也算成"超大"
+            // 而强行夹到 40%（违背"其他情况不变"）
+            val realLong = com.engcamera.util.WatermarkImageStore.originalLongEdgeOf(name)
+                ?: com.engcamera.util.WatermarkImageStore.current(name)
+                    ?.let { maxOf(it.width, it.height) }
+                ?: shortSide
+            onSaved(name, com.engcamera.watermark.ImageWatermark.autoSizeRatio(realLong, shortSide))
+        }
+    }
+
+    /** 新增图片字段（字段追加在末尾；层级=只有排到最上才压核心水印，用户拍板） */
+    fun addImageField(field: WatermarkField) {
+        repo.update { s ->
+            s.copy(fields = s.fields + field.copy(id = "c_${System.currentTimeMillis()}"))
+        }
+    }
+
+    /** 保存图片字段的改动（编辑对话框「确定」） */
+    fun updateImageField(field: WatermarkField) {
+        repo.update { s ->
+            s.copy(fields = s.fields.map { if (it.id == field.id) field else it })
+        }
+    }
+
+    /** 图片字段「重置」= 改回空文字字段（保留原 id/顺序/开关，内容清空） */
+    fun resetImageFieldToText(field: WatermarkField) {
+        repo.update { s ->
+            s.copy(
+                fields = s.fields.map {
+                    if (it.id == field.id) {
+                        it.copy(
+                            type = FieldType.NOTE,
+                            label = "备注",
+                            value = "",
+                            imageFile = "",
+                        )
+                    } else {
+                        it
+                    }
+                },
+            )
+        }
     }
 
     /**

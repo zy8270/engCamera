@@ -229,6 +229,47 @@ object TemplatePresets {
             ),
         ),
         WatermarkTemplate(
+            id = "today_clock2",
+            name = "今日·打卡2",
+            // 参考图（用户提供 2026-12-08）：无卡片无徽标——备注独占最上方一行，
+            // 左侧一根黄色竖条贯「时间 / 地点 / 经纬度」三行，白字 + 文字投影。
+            // 经纬度恒显示为独立一行（模板固定版式，不受「显示经纬度」开关控制）；
+            // 地址层级之间用「 · 」分隔（用户要求"区和位置之间、省和市之间都要用点隔开"）
+            style = style("TODAY_CLOCK2") {
+                copy(
+                    accentColor = 0xFFFCC433,   // 竖条黄（参考图实测 RGB 252,196,51）
+                    bodyTextColor = 0xFFFFFFFF,
+                    weatherEmoji = false,
+                    noteFontSize = 0.041f,
+                    addressDotSep = true,
+                    // 经纬度行是这个模板的取证主体，默认开（用户仍可在「地址选项」里关掉）
+                    showLatLng = true,
+                )
+            },
+            fields = listOf(
+                // 备注排在最前（画面最上方那一行），可删除
+                TemplateFieldDef(FieldType.NOTE, "备注", deletable = true),
+                TemplateFieldDef(FieldType.DATETIME, "时间"),
+                TemplateFieldDef(FieldType.LOCATION, "地点"),
+                // 天气：本模板没有天气行，默认关（保留字段让用户想加时能开）
+                TemplateFieldDef(FieldType.WEATHER, "天气", enabled = false, forceEnabled = true),
+                // 不带盾牌验证行：参考图没有这一行，本模板保持"纯数据取证"的干净观感
+                // （另两个打卡模板的 VERIFY 字段由 ensureVerifyField 维护，与本模板无关）
+            ),
+            anchorX = 0f,
+            anchorY = 1f,
+            options = listOf(
+                TemplateOptionDef("accentColor", "线条颜色", "color"),
+                TemplateOptionDef("bodyTextColor", "文字颜色", "color"),
+                // 水印宽度 / 换行点（v0.6.65，用户需求 2026-12-09：默认 4/5，一个拉杆管折行）
+                TemplateOptionDef("wrapWidthRatio", "水印宽度", "slider", 0.5f, 1f),
+                // 备注字号（用户明确要求"备注的文字大小要在文字选项内可调"）
+                TemplateOptionDef("noteFontSize", "备注字号", "slider", 0.02f, 0.08f),
+                // 备注与下方三行之间的间距（v0.6.64，用户需求 2026-12-08：紧跟在备注字号下方）
+                TemplateOptionDef("noteGap", "备注行间距", "slider", 0f, 0.16f),
+            ),
+        ),
+        WatermarkTemplate(
             id = "mark_card",
             name = "马克·工程",
             style = style("MARK_CARD") {

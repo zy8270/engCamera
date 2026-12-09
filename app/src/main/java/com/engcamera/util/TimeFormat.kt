@@ -36,6 +36,7 @@ object TimeFormat {
     val FIXED_LAYOUTS = setOf(
         "TODAY_CLOCK",      // 今日·打卡
         "TODAY_CLOCK1",     // 今日·打卡1
+        "TODAY_CLOCK2",     // 今日·打卡2（点分日期 + 时分写死在版式里，v0.6.62）
         "MARK_CLOCK",       // 马克·打卡
         "PATROL",           // 巡逻
     )

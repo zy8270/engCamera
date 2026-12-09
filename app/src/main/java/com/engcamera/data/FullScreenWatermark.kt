@@ -44,6 +44,16 @@ data class FullScreenWatermark(
      * 再乘一层，0~100。默认 100 = 不额外衰减（老观感不变）。
      */
     val opacity: Int = 100,
+    /**
+     * 同时保留一张「没有全屏水印」的成片（v0.6.62，用户需求 2026-12-08）。
+     *
+     * 全屏平铺水印是防挪用用的底纹，压在照片上就不可逆——用户拍完可能还要拿这张图
+     * 去别处用。开启后每张照片多存一张：**只有拍摄水印、没有全屏平铺水印**。
+     * 语义与「标注后保存两张」一致（一张带标注、一张不带）。
+     *
+     * 默认 true（用户明确要求"加这选项默认开"）；只有全屏水印本身开着才有意义。
+     */
+    val keepCleanCopy: Boolean = true,
 ) {
     companion object {
         val DEFAULTS = FullScreenWatermark()

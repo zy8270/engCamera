@@ -201,6 +201,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
 
     fun dismissEditHintForever() = container.repository.dismissEditHint()
 
+    /**
+     * 图片水印右下角「旋转缩放」拉杆的引导气泡（v0.6.62，用户需求 2026-12-09）：
+     * 每次启动只显示 3 秒，点「不再提示」后永久不弹（DataStore 持久化）。
+     */
+    val imageHandleHintDismissed: StateFlow<Boolean> = container.repository.imageHandleHintDismissed
+
+    fun dismissImageHandleHintForever() = container.repository.dismissImageHandleHint()
+
     private val quantizedRoll = MutableStateFlow(0)
 
     /**
@@ -1233,6 +1241,47 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         }
     }
 
+    /**
+     * 主水印拖动结束：把图片**重挂**到新块几何上（用户 2026-12-08 定版）。
+     *
+     * 用户要求：「主水印拖动时单独动，主水印重力旋转时再绑定」。
+     * 拖动期间图片在 overlay 里被**冻结**（渲染用起始块几何，所以屏幕上一动不动），
+     * 松手时用本函数把「图片当前绝对位置」反解成新块下的块内偏移 ——
+     * 图片屏幕上不跳，存储值又回到「相对新块」语义，之后转手机就跟着新位置的水印转。
+     *
+     * ⚠ 不能改成「每帧按手指增量补偿」：块实际位移会被 positionBlock 的边距钳位
+     * 与锚点 0..1 钳位削减，与手指增量不等，逐帧补偿会乱飘（v0.6.70 首版就是这么错的）。
+     */
+    fun reattachImages(
+        abs: Map<String, com.engcamera.watermark.ImageWatermark.AbsCenter>,
+        finalBlock: com.engcamera.watermark.ImageWatermark.BlockBox?,
+        canvasW: Int,
+        canvasH: Int,
+        sizeBasis: Float,
+    ) {
+        if (abs.isEmpty() || canvasW <= 0 || canvasH <= 0) return
+        container.repository.update(persist = false) { st ->
+            st.copy(
+                // 与预览层的本地乐观渲染走**同一个函数**（ImageWatermark.reattachAll），
+                // 两边算出的偏移逐位相同，松手那一帧才不会有一像素的跳动
+                fields = com.engcamera.watermark.ImageWatermark.reattachAll(
+                    fields = st.fields,
+                    abs = abs,
+                    newBlock = finalBlock,
+                    canvasW = canvasW,
+                    canvasH = canvasH,
+                    // 必须与渲染/冻结时同一个基准，否则反解出的 imageSize 会错
+                    sizeBasis = sizeBasis,
+                ),
+            )
+        }
+        anchorPersistJob?.cancel()
+        anchorPersistJob = viewModelScope.launch {
+            delay(400)
+            container.repository.persistStateToDisk()
+        }
+    }
+
     /** 添加水印模式专用拖动（v226）：该模式锁定纵向、不受重力影响，屏幕增量
      *  直接落锚（不走 S→G 的 −roll 旋转，横持手机拖动方向也跟手） */
     fun onDragWatermarkLocked(dx: Float, dy: Float) {
@@ -1277,6 +1326,34 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             style = edited.style,
             templateId = edited.templateId,
         )
+
+    // ---------- 图片水印（v0.6.63，用户需求 2026-12-08） ----------
+
+    /** 拖动/缩放/旋转中的图片字段：每帧只写内存（persist=false），停手 400ms 落盘一次 */
+    fun updateImageField(field: com.engcamera.data.WatermarkField) {
+        container.repository.update(persist = false) { st ->
+            st.copy(fields = st.fields.map { if (it.id == field.id) field else it })
+        }
+        anchorPersistJob?.cancel()
+        anchorPersistJob = viewModelScope.launch {
+            delay(400)
+            container.repository.persistStateToDisk()
+        }
+    }
+
+    /** 图片手势结束：立即落盘 */
+    fun commitImageField() {
+        anchorPersistJob?.cancel()
+        anchorPersistJob = null
+        viewModelScope.launch { container.repository.persistStateToDisk() }
+    }
+
+    /** 删除图片字段（取景器里图片左上角 X，二次确认后调；确认由 UI 负责） */
+    fun removeImageField(id: String) {
+        container.repository.update { st ->
+            st.copy(fields = st.fields.filterNot { it.id == id })
+        }
+    }
 
     /**
      * 确认标注期间进水印编辑器（用户需求 2026-11-03）：置编辑标志。编辑器保存=仓库
@@ -1742,12 +1819,18 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         anns: List<CameraUiState.PhotoAnnotation>,
         texts: List<CameraUiState.TextItem>,
     ) {
-        val noWatermark = wmState.fields.none { it.enabled }
+        // v0.6.63：图片水印也算水印（只剩图片字段时必须烧录）
+        val noWatermark = wmState.fields.none {
+            it.enabled && (it.type != FieldType.IMAGE || it.imageFile.isNotBlank())
+        }
         val takenAt = System.currentTimeMillis()
         // 防伪码（v0.6.16）：photo 是未经水印/批注的原始画面——忽略水印、无视批注都由
         // 这一点保证；防伪码本身在 drawOnCanvas 里画到右下角。手动码优先。
         val antiFakeCode = antiFakeCodeFor(wmState, photo)
-        fun burn(src: Bitmap): Bitmap {
+        // 全屏水印的"保留一张无水印照片"（v0.6.62，用户需求 2026-12-08）
+        val fs = container.repository.fullScreenWatermark.value
+        val keepClean = fs.enabled && fs.keepCleanCopy
+        fun burn(src: Bitmap, withFullScreen: Boolean = true): Bitmap {
             val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
             canvas.drawBitmap(src, 0f, 0f, null)
@@ -1757,6 +1840,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                 backdrop = src,
                 gravityAnchor = true,
                 antiFakeCode = antiFakeCode,
+                // 显式传：false 时跳过全屏平铺（其余水印/角标照画）
+                fullScreenWatermark = if (withFullScreen) fs else fs.copy(enabled = false),
             )
             return out
         }
@@ -1766,7 +1851,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             runCatching { MediaSaver.saveBitmap(context, photo, takenAt, treeUri = saveTreeUri(), projectName = pName) }
         }
         if (noWatermark && antiFakeCode == null && !(wmState.marksEnabled && wmState.brandBadge) &&
-            !container.repository.fullScreenWatermark.value.enabled
+            !fs.enabled
         ) {
             // 水印全关且防伪码/品牌角标都关：成片=画面本身；存标注版一张（+可选原图）
             MediaSaver.saveBitmap(context, annotated, takenAt + 1000, treeUri = saveTreeUri(), projectName = pName)
@@ -1777,12 +1862,23 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         MediaSaver.saveBitmap(context, wmOnPhoto, takenAt + 1000, treeUri = saveTreeUri(), projectName = pName)
         wmOnPhoto.recycle()
         // 标注+水印版：先烧水印，再在**水印之上**画标注（与确认预览层级一致，用户拍板 2026-10-16）
-        if (anns.isNotEmpty() || texts.isNotEmpty()) {
+        val hasAnnotations = anns.isNotEmpty() || texts.isNotEmpty()
+        if (hasAnnotations) {
             val wmBase = burn(photo)
             val overlay = drawAnnotations(wmBase, anns, texts)
             MediaSaver.saveBitmap(context, overlay, takenAt + 2000, treeUri = saveTreeUri(), projectName = pName)
             overlay.recycle()
             if (wmBase !== overlay) wmBase.recycle()
+        }
+        // 多存一张「没有全屏水印」的成片（v0.6.62）：内容与主成片一致（有标注就连标注一起），
+        // 只少那层平铺底纹；时间戳取中间值，相册里排在主成片之后、原图之前。
+        // 语义按用户拍板「只要开了这个开关就保留两张」——不做"两张是否相同"的判断。
+        if (keepClean) {
+            val cleanBase = burn(photo, withFullScreen = false)
+            val clean = if (hasAnnotations) drawAnnotations(cleanBase, anns, texts) else cleanBase
+            MediaSaver.saveBitmap(context, clean, takenAt + 500, treeUri = saveTreeUri(), projectName = pName)
+            if (clean !== cleanBase) clean.recycle()
+            cleanBase.recycle()
         }
         tempFile.delete()
     }
@@ -1795,8 +1891,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     private suspend fun burnAndSave(tempFile: File, frameRotation: Int, mirror: Boolean = false) {
         val upright = decodeUpright(tempFile, mirror = mirror)
         // 水印全关时成片=原图：只保存一张（即使"保存原图"开着也不重复存两张）；
-        // 但防伪码或品牌角标开着时仍须走烧录路径（右下角要印东西）
-        val noWatermark = effectiveWatermark.value.fields.none { it.enabled }
+        // 但防伪码或品牌角标开着时仍须走烧录路径（右下角要印东西）。
+        // v0.6.63：图片水印也是水印——只剩图片字段时同样必须烧录
+        val noWatermark = effectiveWatermark.value.fields.none {
+            it.enabled && (it.type != FieldType.IMAGE || it.imageFile.isNotBlank())
+        }
         // 右下角总开关（v0.6.57，用户需求 2026-12-05）：关掉后防伪码/角标都不画，守卫里也不能算它们
         val marksOn = effectiveWatermark.value.marksEnabled
         val antiFakeOn = marksOn && effectiveWatermark.value.antiFake
@@ -1837,6 +1936,25 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         }
         MediaSaver.saveBitmap(context, out, takenAt + 1000, treeUri = saveTreeUri(), projectName = pName)
         out.recycle()
+        // 多存一张「没有全屏水印」的成片（v0.6.62，用户需求 2026-12-08）：普通水印、
+        // 防伪码、品牌角标照画，只跳过全屏平铺那一层。时间戳取中间值 → 相册里排在
+        // 主成片**之前**、原图之后（带全屏水印的那张仍是这一组里最新的）
+        val fs = container.repository.fullScreenWatermark.value
+        if (fs.enabled && fs.keepCleanCopy) {
+            val clean = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
+            val cleanCanvas = Canvas(clean)
+            cleanCanvas.drawBitmap(upright, 0f, 0f, null)
+            WatermarkRenderer.drawOnCanvas(
+                cleanCanvas, upright.width, upright.height,
+                effective, dynamic.value, effective.rotationDeg, frameRotation,
+                backdrop = upright,
+                gravityAnchor = true,
+                antiFakeCode = antiFakeCode,
+                fullScreenWatermark = fs.copy(enabled = false),
+            )
+            MediaSaver.saveBitmap(context, clean, takenAt + 500, treeUri = saveTreeUri(), projectName = pName)
+            clean.recycle()
+        }
         upright.recycle()
         tempFile.delete()
     }

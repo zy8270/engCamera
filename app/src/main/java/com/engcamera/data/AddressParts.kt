@@ -103,12 +103,17 @@ fun parseAddressKeys(csv: String): List<String> =
  * @param order  层级顺序（逗号分隔，见 [AddressParts.DEFAULT_ORDER]）
  * @param hidden 隐藏的层级（逗号分隔，见 [AddressParts.DEFAULT_HIDDEN]）
  * @param showCoords 经纬度是否显示（复用 WatermarkStyle.showLatLng，单一真相源）
+ * @param dotSep 层级之间用「 · 」分隔（v0.6.62，用户需求 2026-12-08）。
+ *        只对全 CJK 地址生效；**市与区视为同一个地名组**（「海口市龙华区」不插点），
+ *        其余层级之间插点（「海南省 · 海口市龙华区 · 滨濂南二里巷」）。
+ *        拉丁地址继续用 ", "（插点反而更乱）。
  */
 fun assembleAddress(
     parts: AddressParts,
     order: String,
     hidden: String,
     showCoords: Boolean = false,
+    dotSep: Boolean = false,
 ): String {
     if (!parts.hasStructured()) {
         // 没有任何文字层级：整行原文优先（可能带邮编，但这是唯一能显示的地址）；
@@ -122,11 +127,11 @@ fun assembleAddress(
         .distinct()
 
     // 先把"文字层级"按顺序收集起来（经纬度单独处理：历史上它带括号）
-    val texts = mutableListOf<String>()
+    val pairs = mutableListOf<Pair<String, String>>()
     var coordsIndex = -1
     for (key in ordered) {
         if (key == AddressParts.KEY_COORDS) {
-            if (showCoords && parts.hasCoords()) coordsIndex = texts.size
+            if (showCoords && parts.hasCoords()) coordsIndex = pairs.size
             continue
         }
         if (key in hiddenKeys) continue
@@ -140,24 +145,56 @@ fun assembleAddress(
             AddressParts.KEY_POSTCODE -> parts.postcode
             else -> ""
         }.trim()
-        if (text.isNotEmpty() && text != "null") texts += text
+        if (text.isNotEmpty() && text != "null") pairs += key to text
     }
 
     // 只有坐标没有地址：沿用历史兜底格式（纯 "lat, lng"，无括号）
-    if (texts.isEmpty()) {
+    if (pairs.isEmpty()) {
         return if (showCoords && parts.hasCoords()) formatCoords(parts.lat, parts.lng) else ""
     }
 
     // 分隔符：全 CJK 沿用无分隔（历史中文地址「广东省广州市天河区…」的观感）；
-    // 只要混入非 CJK 就用 ", "，否则「AmazonasItacoatiara」会粘成一坨
-    val joiner = if (texts.all { it.isMostlyCjk() }) "" else ", "
-    if (coordsIndex < 0) return texts.joinToString(joiner)
+    // 只要混入非 CJK 就用 ", "，否则「AmazonasItacoatiara」会粘成一坨。
+    // v0.6.62：dotSep 开启时全 CJK 改用「 · 」，并把市+区合并成一个地名组。
+    val allCjk = pairs.all { it.second.isMostlyCjk() }
+    val useDots = dotSep && allCjk
+    val joiner = when {
+        useDots -> " · "
+        allCjk -> ""
+        else -> ", "
+    }
+    // 合并后的 token 列表 + 每个原始层级落在哪个 token（坐标要按 token 位置插入）
+    val tokens = mutableListOf<String>()
+    val tokenOfPair = IntArray(pairs.size)
+    var i = 0
+    while (i < pairs.size) {
+        tokenOfPair[i] = tokens.size
+        if (useDots && pairs[i].first == AddressParts.KEY_CITY &&
+            i + 1 < pairs.size && pairs[i + 1].first == AddressParts.KEY_DISTRICT
+        ) {
+            // 市+区=一个地名组：「海口市龙华区」，与参考图一致
+            tokens += pairs[i].second + pairs[i + 1].second
+            tokenOfPair[i + 1] = tokens.size - 1
+            i += 2
+        } else {
+            tokens += pairs[i].second
+            i += 1
+        }
+    }
+    val texts = tokens
+    val coordsToken = when {
+        coordsIndex < 0 -> -1
+        coordsIndex == 0 -> 0
+        else -> tokenOfPair[coordsIndex - 1] + 1
+    }
+    if (coordsToken < 0) return texts.joinToString(joiner)
 
     // 经纬度按历史观感用括号包起来，与相邻层级之间留一个空格
     // （历史格式：`广东省广州市天河区 (21.148223, 110.317905)`）
     val coords = "(" + formatCoords(parts.lat, parts.lng) + ")"
-    val head = texts.take(coordsIndex.coerceAtMost(texts.size))
-    val tail = texts.drop(coordsIndex.coerceAtMost(texts.size))
+    val at = coordsToken.coerceAtMost(texts.size)
+    val head = texts.take(at)
+    val tail = texts.drop(at)
     return buildString {
         if (head.isNotEmpty()) {
             append(head.joinToString(joiner))
@@ -208,5 +245,6 @@ fun assembledLocation(
         order = style.addressOrder,
         hidden = style.addressHidden,
         showCoords = style.showLatLng && !suppressCoords,
+        dotSep = style.addressDotSep,
     )
 }

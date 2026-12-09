@@ -49,6 +49,8 @@ class WatermarkRepository(private val context: Context) {
     private val themeModeKey = stringPreferencesKey("theme_mode")
     private val templatesKey = stringPreferencesKey("templates_v1") // 用户导入的水印模板
     private val deletableMigratedKey = booleanPreferencesKey("deletable_migrated_v1")
+    /** v0.6.68：图片水印位置从「相对水印块」改为「画面绝对坐标」的一次性迁移 */
+    private val imageAbsPosMigratedKey = booleanPreferencesKey("image_abs_pos_migrated_v1")
     private val createTitleFromNameKey = booleanPreferencesKey("create_title_from_name")
     private val editorBackdropKey = booleanPreferencesKey("editor_backdrop")
     private val languageKey = stringPreferencesKey("app_language")
@@ -75,6 +77,8 @@ class WatermarkRepository(private val context: Context) {
     private val placeSearchHistoryKey = stringPreferencesKey("place_search_history_v1")
     // 确认页水印编辑引导气泡「不再提示」（v0.6.56，用户需求 2026-12-05）
     private val editHintDismissedKey = booleanPreferencesKey("confirm_edit_hint_dismissed")
+    // 图片水印「旋转缩放」拉杆的引导气泡「不再提示」（v0.6.62，用户需求 2026-12-09）
+    private val imageHandleHintDismissedKey = booleanPreferencesKey("image_handle_hint_dismissed")
 
     private val _state = MutableStateFlow(WatermarkState())
     val state: StateFlow<WatermarkState> = _state.asStateFlow()
@@ -216,6 +220,20 @@ class WatermarkRepository(private val context: Context) {
         _editHintDismissed.value = true
         scope.launch {
             context.appDataStore.edit { it[editHintDismissedKey] = true }
+        }
+    }
+
+    /**
+     * 图片水印右下角「旋转缩放」拉杆的引导气泡是否已被「不再提示」
+     * （v0.6.62，用户需求 2026-12-09）。默认 false；点过之后永久不再弹。
+     */
+    private val _imageHandleHintDismissed = MutableStateFlow(false)
+    val imageHandleHintDismissed: StateFlow<Boolean> = _imageHandleHintDismissed.asStateFlow()
+
+    fun dismissImageHandleHint() {
+        _imageHandleHintDismissed.value = true
+        scope.launch {
+            context.appDataStore.edit { it[imageHandleHintDismissedKey] = true }
         }
     }
 
@@ -463,7 +481,23 @@ class WatermarkRepository(private val context: Context) {
                     }
                 }
             }
+            // 一次性迁移（v0.6.68 引入、v0.6.69 撤销）：曾经把图片位置改成「画面绝对坐标」，
+            // 现已回归「以水印块为母体」的块相对坐标。当时那次迁移会把 imageY<0（贴块上方）
+            // 的图片重置到画面默认位置——那些用户现在需要重新摆一次（块几何无法反解）。
+            // 这里只清理掉迁移标记，不再做任何坐标改写，避免二次破坏。
+            if (context.appDataStore.data.first()[imageAbsPosMigratedKey] == true) {
+                scope.launch { context.appDataStore.edit { it.remove(imageAbsPosMigratedKey) } }
+            }
             _loaded.value = true
+            // 图片水印（v0.6.63）：清理不再被任何工程引用的图片文件。
+            // 按引用集合统一清（同一张图可能被多个工程引用：新建工程会复制当前工程）
+            runCatching {
+                val keep = (_projects.value.projects.flatMap { p -> p.state.fields } + _state.value.fields)
+                    .filter { it.type == FieldType.IMAGE && it.imageFile.isNotBlank() }
+                    .map { it.imageFile }
+                    .toSet()
+                com.engcamera.util.WatermarkImageStore.deleteUnused(context, keep)
+            }
         }
     }
 
@@ -963,10 +997,29 @@ class WatermarkRepository(private val context: Context) {
                 deletable = def.deletable,
             )
         }
+        // 图片水印（v0.6.63，用户拍板 2026-12-08）：**切换模板不清除**，保留在原位。
+        // 模板定义里没有 IMAGE，所以上面 map 出来的列表里不会有它——这里按原字段顺序
+        // 把图片字段插回它在旧列表里的相对位置。
+        //
+        // ⚠ 必须**从下往上**插：落点=「旧列表里排在它前面的非图片字段数」，插入会
+        // 让后面元素右移；从下往上插时所有落点都还指向未受影响的位置，多张连续图片
+        // 的顺序才不会颠倒。
+        val imageFields = cur.fields.filter { it.type == FieldType.IMAGE }
+        val mergedFields = if (imageFields.isEmpty()) {
+            newFields
+        } else {
+            val result = newFields.toMutableList()
+            imageFields.asReversed().forEach { img ->
+                val oldIdx = cur.fields.indexOfFirst { it.id == img.id }
+                val before = cur.fields.take(oldIdx.coerceAtLeast(0)).count { it.type != FieldType.IMAGE }
+                result.add(before.coerceIn(0, result.size), img)
+            }
+            result
+        }
         update {
             it.copy(
                 templateId = tpl.id,
-                fields = newFields,
+                fields = mergedFields,
                 // 水印整体透明度是跨模板通用设置（v0.6.17），切模板保留用户当前值；
                 // 宽度只在「新旧模板都暴露水印宽度选项」时继承（用户白调不丢），
                 // 否则落目标模板设计默认（巡逻 0.33 等固定版式不被别的模板宽度污染，v265）
@@ -993,6 +1046,16 @@ class WatermarkRepository(private val context: Context) {
                     timeFormat = com.engcamera.util.TimeFormat.defaultFor(tpl.style.layout)
                         .takeIf { it != com.engcamera.util.TimeFormat.DEFAULT }
                         ?: cur.style.timeFormat,
+                    // 备注字号（v0.6.62）：只有今日·打卡2 暴露该选项，切到别的模板保持原值
+                    // （不跟随目标模板重置，用户调过的字号不该被悄悄改掉）
+                    noteFontSize = cur.style.noteFontSize,
+                    // 备注行间距（v0.6.64）：同上，跨模板保留用户调过的值
+                    noteGap = cur.style.noteGap,
+                    // 水印宽度/换行点（v0.6.65）：同上，跨模板保留
+                    wrapWidthRatio = cur.style.wrapWidthRatio,
+                    // 地址点分隔（v0.6.62）：纯模板观感（只有今日·打卡2 开），没有独立开关，
+                    // 所以跟着目标模板走——切走即恢复常规地址写法
+                    addressDotSep = tpl.style.addressDotSep,
                 ),
                 // 模板自带默认锚点（如液态玻璃=底部居中）则落到该位置，否则保留当前位置
                 anchorX = tpl.anchorX ?: it.anchorX,
@@ -1154,6 +1217,20 @@ class WatermarkRepository(private val context: Context) {
     fun resetToTemplate() {
         val cur = _state.value
         val tpl = WatermarkTemplates.find(cur.templateId) ?: return
+        // 图片水印（v0.6.63，用户拍板）：重置模板数据**不动**图片字段——它是用户从相册
+        // 选进来的图，不是模板数据，清掉等于把图丢了
+        val imageFields = cur.fields.filter { it.type == FieldType.IMAGE }
+        fun mergeImages(fields: List<WatermarkField>): List<WatermarkField> {
+            if (imageFields.isEmpty()) return fields
+            val result = fields.toMutableList()
+            // 从下往上插（同 applyTemplate 的注释：落点=前面的非图片字段数）
+            imageFields.asReversed().forEach { img ->
+                val oldIdx = cur.fields.indexOfFirst { it.id == img.id }
+                val before = cur.fields.take(oldIdx.coerceAtLeast(0)).count { it.type != FieldType.IMAGE }
+                result.add(before.coerceIn(0, result.size), img)
+            }
+            return result
+        }
         val snap = tpl.snapshot
         if (snap != null) {
             update {
@@ -1163,6 +1240,7 @@ class WatermarkRepository(private val context: Context) {
                     anchorY = cur.anchorY,
                     rotationDeg = cur.rotationDeg,
                     followGravity = cur.followGravity,
+                    fields = mergeImages(snap.fields.filter { it.type != FieldType.IMAGE }),
                 )
             }
             return
@@ -1185,7 +1263,7 @@ class WatermarkRepository(private val context: Context) {
                 deletable = def.deletable,
             )
         }
-        update { it.copy(fields = newFields, style = tpl.style) }
+        update { it.copy(fields = mergeImages(newFields), style = tpl.style) }
     }
 
     fun setShutterSound(value: Boolean) {

@@ -56,6 +56,21 @@ object WatermarkRenderer {
      *  默认文案渲染与升级前逐像素相同。 */
     @Volatile private var patrolTitleBoldFont: Typeface? = null
 
+    /**
+     * 「今日·打卡2」的 CJK 半粗体（v0.6.62，用户需求 2026-12-08「文字字体要高仿」）：
+     * NotoSansSC-VF 实例化到 wght=600 的 GB2312 全集子集。
+     * 参考图正文字重介于 Regular 与 Bold 之间——用系统 DEFAULT_BOLD 会明显偏重，
+     * 用默认 Regular 又偏细；实测参考图「时」的墨迹覆盖率 0.434，wght=600 恰好一致。
+     */
+    @Volatile private var semiBoldCjkFont: Typeface? = null
+
+    /**
+     * 「今日·打卡2」数字行（时间/经纬度）用的拉丁字体：Noto wght=500（v0.6.62）。
+     * 参考图的数字比 CJK 细一档（同一份 CJK 半粗体渲染数字会显得脏），
+     * 且形态是 Noto/Arial 一系的等宽感几何无衬线，不是 Bahnschrift 那种 DIN 窄体。
+     */
+    @Volatile private var latinMediumFont: Typeface? = null
+
     fun ensureFonts(context: android.content.Context) {
         if (patrolTimeFont == null) {
             patrolTimeFont = runCatching {
@@ -66,6 +81,16 @@ object WatermarkRenderer {
             patrolTitleBoldFont = runCatching {
                 // v0.6.51：改用 GB2312 全集粗体（标题可编辑，四字子集装不下用户输入）
                 Typeface.createFromAsset(context.assets, "fonts/noto_sc_badge.ttf")
+            }.getOrNull()
+        }
+        if (semiBoldCjkFont == null) {
+            semiBoldCjkFont = runCatching {
+                Typeface.createFromAsset(context.assets, "fonts/noto_sc_semibold.ttf")
+            }.getOrNull()
+        }
+        if (latinMediumFont == null) {
+            latinMediumFont = runCatching {
+                Typeface.createFromAsset(context.assets, "fonts/noto_latin_medium.ttf")
             }.getOrNull()
         }
         // 右下角品牌角标的 CJK 粗体（v0.6.31）：与巡逻标题共用同一份 GB2312 全集字体
@@ -140,24 +165,33 @@ object WatermarkRenderer {
         canvasWidth: Int,
         dynamic: DynamicValues,
         blockWidthOverride: Int? = null,
-    ): Block =
-        when (state.style.layout) {
-            "MINIMAL" -> renderMinimal(state, canvasWidth, dynamic)
-            "BORDER_CARD" -> renderBorderCard(state, canvasWidth, dynamic)
-            "SINGLE_LINE" -> renderSingleLine(state, canvasWidth, dynamic)
-            "GRADIENT" -> renderGradient(state, canvasWidth, dynamic, blockWidthOverride)
-            "NOTE_CARD" -> renderNoteCard(state, canvasWidth, dynamic)
-            "RECORDER" -> renderRecorder(state, canvasWidth, dynamic)
-            "TODAY_CARD" -> renderTodayCard(state, canvasWidth, dynamic)
-            "TODAY_CLOCK" -> renderTodayClock(state, canvasWidth, dynamic)
-            "TODAY_CLOCK1" -> renderTodayClock1(state, canvasWidth, dynamic)
-            "MARK_CARD" -> renderMarkCard(state, canvasWidth, dynamic, lightBody = false)
-            "MARK_CARD_LIGHT" -> renderMarkCard(state, canvasWidth, dynamic, lightBody = true)
-            "MARK_CLOCK" -> renderMarkClock(state, canvasWidth, dynamic)
-            "PATROL" -> renderPatrol(state, canvasWidth, dynamic)
-            "LIQUID_GLASS" -> renderLiquidGlass(state, canvasWidth, dynamic)
-            else -> renderClassic(state, canvasWidth, dynamic)
+    ): Block {
+        // 图片水印（v0.6.63）不进文字块：图片有自己的位置/大小/透明度，由
+        // ImageWatermark 单独绘制。这里先摘掉，所有原生布局的字段循环无需各改一遍。
+        val s = if (state.fields.any { it.type == FieldType.IMAGE }) {
+            state.copy(fields = state.fields.filter { it.type != FieldType.IMAGE })
+        } else {
+            state
         }
+        return when (s.style.layout) {
+            "MINIMAL" -> renderMinimal(s, canvasWidth, dynamic)
+            "BORDER_CARD" -> renderBorderCard(s, canvasWidth, dynamic)
+            "SINGLE_LINE" -> renderSingleLine(s, canvasWidth, dynamic)
+            "GRADIENT" -> renderGradient(s, canvasWidth, dynamic, blockWidthOverride)
+            "NOTE_CARD" -> renderNoteCard(s, canvasWidth, dynamic)
+            "RECORDER" -> renderRecorder(s, canvasWidth, dynamic)
+            "TODAY_CARD" -> renderTodayCard(s, canvasWidth, dynamic)
+            "TODAY_CLOCK" -> renderTodayClock(s, canvasWidth, dynamic)
+            "TODAY_CLOCK1" -> renderTodayClock1(s, canvasWidth, dynamic)
+            "TODAY_CLOCK2" -> renderTodayClock2(s, canvasWidth, dynamic)
+            "MARK_CARD" -> renderMarkCard(s, canvasWidth, dynamic, lightBody = false)
+            "MARK_CARD_LIGHT" -> renderMarkCard(s, canvasWidth, dynamic, lightBody = true)
+            "MARK_CLOCK" -> renderMarkClock(s, canvasWidth, dynamic)
+            "PATROL" -> renderPatrol(s, canvasWidth, dynamic)
+            "LIQUID_GLASS" -> renderLiquidGlass(s, canvasWidth, dynamic)
+            else -> renderClassic(s, canvasWidth, dynamic)
+        }
+    }
 
     private data class Texts(
         val title: StaticLayout?,
@@ -1305,6 +1339,276 @@ object WatermarkRenderer {
         }
         canvas.restore()
         return Block(out, mx.roundToInt(), my.roundToInt())
+    }
+
+    /**
+     * 今日·打卡2（v0.6.62，用户需求 2026-12-08，参考 imgcache 中「生态环境行政执法」那张）。
+     *
+     * 版式（自下而上按画面顺序）：备注独占最上方一行 → 左侧强调色竖条贯三行 →
+     * 「时间 / 地点 / 经纬度」三行，标签与值之间是全角冒号。
+     *
+     * 与打卡1 的差别（用户逐条提的要求）：
+     * - **备注在最上方**（打卡1 是底部字段卡），且字号走模板选项 `noteFontSize` 可调
+     * - 无卡片、无徽标、无阴影底——只有白字 + 文字投影 + 一根竖条
+     * - 经纬度**独立成行**（模板默认 `showLatLng=true`，用户在「地址选项」里关掉则整行不画）；
+     *   地址串里的坐标段同时抑制掉，避免同一张图出现两遍
+     * - 字体：CJK 走 wght=600 子集、数字走 wght=500（见 ensureFonts 注释）
+     * - 地址层级之间用「 · 」（`style.addressDotSep`），市+区并成一个地名组
+     *
+     * 所有尺寸都按画面宽 `w` 的比例算，与预览/成片同一口径。
+     */
+    private fun renderTodayClock2(state: WatermarkState, canvasWidth: Int, dynamic: DynamicValues): Block {
+        val style = state.style
+        val w = canvasWidth.coerceAtLeast(1).toFloat()
+        val cjk = semiBoldCjkFont ?: Typeface.DEFAULT_BOLD
+        val latin = latinMediumFont ?: Typeface.DEFAULT
+        val white = style.bodyTextColor.toInt()
+
+        // ---- 度量（全部由参考图 960px 宽逐项反解，见 imgcache/_analysis/sim2.py）----
+        // v0.6.65（用户反馈 2026-12-09）：参考图里竖条左侧还有 35/960 的空白，那是**参考照片
+        // 里的摆放位置**，不是水印块自身的左边距。以前把它算进块内，水印拖到最左下时
+        // 左边距 = 安全边距 1.5% + 块内空白 3.65% ≈ 下边距的 3 倍，用户看到"离屏幕还有很长距离"。
+        // 现在竖条就是块的左边缘：所有 x 常量统一减去 barPad，块宽自动收窄，
+        // 左边距与下边距回到同一量级。
+        val barPad = w * 0.0365f         // 参考图竖条左缘 35/960（去掉的这段空白）
+        val barX = 0f                    // 竖条贴块左缘
+        val barW = w * 0.0083f           // 8/960
+        val noteX = w * 0.0448f - barPad // 43/960 → 块内 8/960
+        val labelX = w * 0.0677f - barPad // 65/960 → 块内 30/960
+        val labelCell = w * 0.0917f      // 2 字标签两端对齐的格宽（88/960）
+        val colonInkX = w * 0.1688f - barPad // 冒号墨迹左缘（162/960 → 块内 127/960）
+        val valueX = w * 0.1958f - barPad // 188/960 → 块内 153/960
+        // 竖条相对三行整体的上下偏移（参考图 1120..1241，行块 1109..1246）
+        val barTopOff = w * 0.0152f
+        val barBottomOff = w * 0.0150f
+
+        // 参考图字面比思源黑体窄约 11%（「海口市龙华区」6 字占 180px，墨迹高 32px），
+        // 是窄体字族。用 textScaleX 横向压到同一比例，字号/行距才能同时对得上。
+        val cjkScaleX = 0.89f
+        val latinScaleX = 0.90f
+
+        val notePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = white
+            textSize = w * style.noteFontSize.coerceIn(0.02f, 0.08f)
+            typeface = cjk
+            textScaleX = cjkScaleX
+            textShadow(w)
+        }
+        val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = white
+            textSize = w * 0.0364f       // 35/960
+            typeface = cjk
+            textScaleX = cjkScaleX
+            textShadow(w)
+        }
+        val cjkValuePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = white
+            textSize = w * 0.0364f
+            typeface = cjk
+            textScaleX = cjkScaleX
+            textShadow(w)
+        }
+        val latinValuePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = white
+            textSize = w * 0.0390f       // 数字行略大一号：数字墨迹比 CJK 矮，靠字号补齐观感
+            typeface = latin
+            textScaleX = latinScaleX
+            textShadow(w)
+        }
+
+        // ---- 内容取值 ----
+        val parts = timePartsOf(state, dynamic)
+        // 时间：参考图是「2026.12.08 01:16」（点分日期 + 时分）；解析不出就退回原串
+        val timeText = parts?.let { "${it.dateDot} ${it.hm}" } ?: timeRawOf(state, dynamic)
+        // 地点：字段关闭则整行不画（与其它模板同语义）。手动值优先，否则按用户层级
+        // 拼装并抑制坐标段（下面有独立经纬度行）——手动值里带的 "(lat, lng)" 也剥掉，
+        // 否则同一张图上经纬度会出现两遍。
+        val locField = state.fields.firstOrNull { it.type == FieldType.LOCATION && it.enabled }
+        val locText = locField?.let { f ->
+            f.value.ifBlank {
+                assembledLocation(dynamic, style, suppressCoords = true)
+                    ?: dynamic.location.ifBlank { com.engcamera.i18n.I18n.t("未获取定位") }
+            }
+        }.orEmpty().let { stripLatLng(it) }.takeIf { it.isNotBlank() }.orEmpty()
+        // 经纬度：独立一行（本模板的取证主体）。模板默认开启（TemplatePresets 里
+        // showLatLng=true），用户在「地址选项」里关掉「经纬度」这一层则整行不画——
+        // 这样那颗胶囊开关不是死的。结构化坐标优先，否则从位置文本里正则提取。
+        val coordsText = if (style.showLatLng) {
+            coordsRowText(dynamic) ?: coordsText(locText)
+        } else {
+            null
+        }
+        // 备注：取所有启用的 NOTE 字段（多条各占一行），空值整行隐藏
+        // 宽上限 0.9w（超长自动换行，多行按 layout 高度累计）
+
+        // 数字行用的拉丁子集只有 ASCII + 度符号：用户手动把时间改成中文（「今天上午」）时
+        // 会整行缺字，所以按内容回退到 CJK 字体。行内**所有**字符都要有字形才用拉丁。
+        fun hasLatinGlyphs(t: String) = t.all { c -> c.code < 0x7F || c == '°' || c == '·' }
+        val timePaint = if (hasLatinGlyphs(timeText)) latinValuePaint else cjkValuePaint
+        val coordsPaint = if (coordsText == null || hasLatinGlyphs(coordsText)) latinValuePaint else cjkValuePaint
+
+        // ---- 行宽 ----
+        // 注意：StaticLayout.width 是**排版约束宽**不是墨迹宽，块宽必须用 measureText 算，
+        // 否则水印块会被撑到接近整幅画面（定位/钳位全跟着跑偏）。
+        val colonText = "："
+        val colonW = labelPaint.measureText(colonText)
+        // 全角冒号的墨迹只占字面正中几个像素，画的时候要按**墨迹**对齐到参考图那条竖线
+        // （162..164/960），按 measureText 宽去减会偏左半个字。
+        val colonBounds = android.graphics.Rect()
+        labelPaint.getTextBounds(colonText, 0, colonText.length, colonBounds)
+        val colonDrawX = colonInkX - colonBounds.left
+        // 普通行的值可用宽（时间/经纬度都是短串，排到画面右缘留 1% 即可）
+        val valueCapW = (w - valueX - w * 0.01f).toInt().coerceAtLeast(1)
+        // 水印宽度 / 换行点（v0.6.65，用户需求 2026-12-09）：由模板选项 `wrapWidthRatio`
+        // 控制（默认 0.8 = 4/5 画面宽）。地点行整行最多排到这条**绝对竖线**就折行，
+        // 扣掉标签+冒号占掉的那一段才是值的可用宽。
+        val wrapX = w * style.wrapWidthRatio.coerceIn(0.5f, 1f)
+        val locCapW = (wrapX - valueX).toInt().coerceAtLeast(1)
+        fun valueLayout(text: String, paint: TextPaint, capW: Int = valueCapW, extra: Float = 0f) =
+            newLayout(text, paint, capW, lineSpacingExtra = extra)
+        fun inkWidth(text: String, paint: TextPaint, capW: Int = valueCapW) =
+            paint.measureText(text).coerceAtMost(capW.toFloat())
+        val timeLayout = valueLayout(timeText, timePaint)
+        // 地点折行后行内间距（v0.6.64）：StaticLayout 默认行高是字体自带的紧行距，
+        // 折成两行时墨迹间隙只有 ~10px，比行与行之间的 22px 挤得多，看着像压在一起。
+        // 这里补到与行间距同量级（折行内间隙 ≈ 22px，与行间一致），折行后仍然疏朗。
+        val locLayout = if (locText.isNotBlank()) {
+            valueLayout(locText, cjkValuePaint, locCapW, extra = w * 0.0082f)
+        } else {
+            null
+        }
+        val coordsLayout = if (coordsText != null) valueLayout(coordsText, coordsPaint) else null
+        // 备注也受同一条宽度约束（超长自动折行，多行按 layout 高度累计）——
+        // 用户要的是「一个拉杆管整个水印的宽度」，备注不能自己跑到画面更右边去
+        val noteCapW = (wrapX - noteX).toInt().coerceAtLeast(1)
+        val noteTexts = state.fields
+            .filter { it.enabled && it.type == FieldType.NOTE }
+            .mapNotNull { f -> displayText(f, dynamic, style).takeIf { it.isNotBlank() } }
+        val noteLayouts = noteTexts.map { newLayout(it, notePaint, noteCapW) }
+
+        // ---- 行高与间距 ----
+        val rowGap = w * 0.0121f          // 参考图相邻行墨迹间隙 23/960
+        val fm = labelPaint.fontMetrics
+        val labelLineH = (fm.descent - fm.ascent)
+        val noteGap = w * style.noteGap.coerceIn(0f, 0.2f)
+        val noteLineGap = w * 0.004f
+
+        /**
+         * 一行实际占的高度：标签行高与"值换行后"的高度取大者（v0.6.64）。
+         *
+         * 地点过长会在换行点折成两行甚至三行，如果仍按单行行高推进 `y`，下一行
+         * （经纬度）会直接压在折出来的第二行上；黄竖条也会短一截。
+         */
+        fun rowHeight(layout: StaticLayout?, paint: TextPaint): Float {
+            if (layout == null) return labelLineH
+            // 值的排版顶与标签的 ascent 对齐（见 drawRow），所以值底部 = 偏移 + layout 高
+            val valueTop = paint.fontMetrics.ascent - fm.ascent
+            return maxOf(labelLineH, valueTop + layout.height)
+        }
+
+        val noteBlockH = if (noteLayouts.isEmpty()) 0f else
+            noteLayouts.sumOf { it.height.toDouble() }.toFloat() + noteLineGap * (noteLayouts.size - 1)
+        val rowHeights = buildList {
+            add(rowHeight(timeLayout, timePaint))
+            if (locLayout != null) add(rowHeight(locLayout, cjkValuePaint))
+            if (coordsLayout != null) add(rowHeight(coordsLayout, coordsPaint))
+        }
+        val rowsH = rowHeights.sum() + rowGap * (rowHeights.size - 1).coerceAtLeast(0)
+        val contentW = maxOf(
+            if (noteTexts.isEmpty()) 0f
+            else noteX + notePaint.measureText(noteTexts.maxBy { it.length }).coerceAtMost(noteCapW.toFloat()),
+            valueX + inkWidth(timeText, timePaint),
+            if (locLayout != null) valueX + inkWidth(locText, cjkValuePaint, locCapW) else 0f,
+            if (coordsLayout != null && coordsText != null) valueX + inkWidth(coordsText, coordsPaint) else 0f,
+            // 标签+冒号那一列也要算进来（值很短时块宽不能被压到标签下面）
+            colonInkX + colonW,
+            // 竖条本身（块左缘就是竖条，去掉 barPad 后不能出现负宽/被裁掉）
+            barW,
+        ).coerceAtMost(wrapX.coerceAtMost(w))
+        val contentH = (if (noteBlockH > 0f) noteBlockH + noteGap else 0f) + rowsH
+
+        val blockW = contentW.roundToInt().coerceAtLeast(1)
+        val blockH = contentH.roundToInt().coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(blockW, blockH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        var y = 0f
+        // ---- 备注（最上方）----
+        if (noteLayouts.isNotEmpty()) {
+            noteLayouts.forEachIndexed { i, l ->
+                canvas.save()
+                canvas.translate(noteX, y)
+                l.draw(canvas)
+                canvas.restore()
+                y += l.height + (if (i < noteLayouts.lastIndex) noteLineGap else 0f)
+            }
+            y += noteGap
+        }
+
+        // ---- 三行（时间/地点/经纬度）：标签格 + 冒号 + 值 ----
+        val rowsTop = y
+        // 竖条按三行整体高度画，位置与参考图一致（1109..1246 行块内 1120..1241）
+        val rowsBottom = rowsTop + rowsH
+        val barTop = rowsTop + barTopOff
+        val barBottom = rowsBottom - barBottomOff
+        canvas.drawRect(barX, barTop, barX + barW, barBottom, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = style.accentColor.toInt()
+        })
+
+        /**
+         * 一行：2 字标签两端对齐到标签格（「时  间」「地  点」），3 字标签自然排。
+         * [paint] 是该行值实际用的画笔——标签与值字号不同（数字行 3.90%、CJK 行 3.64%），
+         * 必须按两者 ascent 差把值的基线拉到与标签同一条线上，否则数字会整体偏低。
+         *
+         * 行高按 [rowHeight] 推进（v0.6.64）：值折行后整行占位跟着变高，下一行自然被顶下去。
+         */
+        fun drawRow(label: String, layout: StaticLayout?, paint: TextPaint) {
+            val baseline = y - fm.ascent
+            if (label.length == 2) {
+                val c0 = label[0].toString()
+                val c1 = label[1].toString()
+                val w2 = labelPaint.measureText(c1)
+                canvas.drawText(c0, labelX, baseline, labelPaint)
+                canvas.drawText(c1, labelX + labelCell - w2, baseline, labelPaint)
+            } else {
+                canvas.drawText(label, labelX, baseline, labelPaint)
+            }
+            // 冒号墨迹对齐到固定位置：参考图三行冒号在同一条竖线上，值起点也固定
+            canvas.drawText(colonText, colonDrawX, baseline, labelPaint)
+            if (layout != null) {
+                val valueTop = y + (paint.fontMetrics.ascent - fm.ascent)
+                canvas.save()
+                canvas.translate(valueX, valueTop)
+                layout.draw(canvas)
+                canvas.restore()
+            }
+            y += rowHeight(layout, paint) + rowGap
+        }
+
+        drawRow(com.engcamera.i18n.I18n.t("时间"), timeLayout, timePaint)
+        drawRow(com.engcamera.i18n.I18n.t("地点"), locLayout, cjkValuePaint)
+        if (coordsLayout != null) {
+            drawRow(com.engcamera.i18n.I18n.t("经纬度"), coordsLayout, coordsPaint)
+        }
+
+        return Block(bitmap)
+    }
+
+    /**
+     * 「今日·打卡2」的经纬度行文本：`20.007022°N,110.301113°E`。
+     *
+     * 与 [coordsText] 的差别：结构化地址优先（精度就是 GPS 原值），
+     * 显示与否由 `style.showLatLng` 控制（模板默认开，见 TemplatePresets）。
+     */
+    private fun coordsRowText(dynamic: DynamicValues): String? {
+        val p = dynamic.addressParts
+        if (!p.hasCoords()) return null
+        val ns = if (p.lat >= 0) "N" else "S"
+        val ew = if (p.lng >= 0) "E" else "W"
+        return String.format(
+            java.util.Locale.US, "%.6f°%s,%.6f°%s",
+            kotlin.math.abs(p.lat), ns, kotlin.math.abs(p.lng), ew,
+        )
     }
 
     /**
@@ -2672,7 +2976,10 @@ object WatermarkRenderer {
             render(renderState, basis, dynamic)
         }
         if (block.width <= 1) {
-            // 水印全关（无字段）时防伪码/品牌角标照样要画
+            // 水印全关（无字段）时：图片水印、防伪码、品牌角标照样要画。
+            // 没有文字块 → 图片层退回「画面正中虚拟块」，否则整张图会消失
+            ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, null, above = false)
+            ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, null, above = true)
             drawBottomMarks(canvas, canvasW, canvasH, state, antiFakeCode)
             return
         }
@@ -2693,6 +3000,17 @@ object WatermarkRenderer {
             canvasW, canvasH, drawW.roundToInt(), drawH.roundToInt(), ax, ay, rot, edgeToEdge = fullBar,
             extraBottomMarginPx = -bottomMarginAllowance(renderState, canvasW),
         )
+        // 图片水印（**以水印块为母体**，用户 2026-12-08 定版）：偏移量存在块坐标系里，
+        // 按块旋转角 rot 在物理像素空间旋转 —— 横过来/倒过来，图片与块的相对位置逐像素不变。
+        // **核心水印之下**的那几张先画
+        val imageBlock = ImageWatermark.BlockBox(
+            centerX = left + drawW / 2f,
+            centerY = top + drawH / 2f,
+            width = drawW,
+            height = drawH,
+            rotationDeg = rot,
+        )
+        ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, imageBlock, above = false)
         // 液态玻璃：先画玻璃卡（CPU 版 AGSL 采样成片画面，公式与库一致），再画文本块
         // （视频 GPU 折射路径跳过玻璃卡，只出文字层）
         if (isLiquid && !skipGlassCard) {
@@ -2728,6 +3046,9 @@ object WatermarkRenderer {
         canvas.restore()
         // 网页模板的位图归 WebTemplateRenderer 缓存所有，不能回收
         if (!isWeb || renderState !== state) block.bitmap.recycle()
+        // 图片水印：字段列表最上面那张画在核心水印**之上**（用户拍板：
+        // 只有拉到所有字段最上方才能压住核心水印）。几何同 below 那一层（块为母体）
+        ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, imageBlock, above = true)
         // 防伪码/品牌角标最后画：水印块拖到右下角时它们仍在最上层可见
         drawBottomMarks(canvas, canvasW, canvasH, state, antiFakeCode)
     }
@@ -2759,8 +3080,14 @@ object WatermarkRenderer {
     fun isFullWidthBar(state: WatermarkState): Boolean =
         state.style.layout == "GRADIENT" && state.style.maxWidthRatio >= 0.999f
 
-    /** 布局级底部安全边距放宽（v252 用户反馈：马克·打卡下安全边距视觉偏高；
-     *  v253 再加 10 像素）：该布局允许整体额外下沉的画面宽比例，预览/烧录共用。其他布局 0 */
+    /**
+     * 布局级底部安全边距放宽（v252 用户反馈：马克·打卡下安全边距视觉偏高；
+     *  v253 再加 10 像素）：该布局允许整体额外下沉的画面宽比例，预览/烧录共用。其他布局 0
+     *
+     * 今日·打卡2 **不需要**这里补偿（v0.6.65 实测）：去掉块内左侧那段 barPad 后，
+     * 块内底部自带的 1.5% 留白恰好等于安全边距，最左下角时左/下墨迹距离都正好 1.5%W，
+     * 天然 1:1。再叠加 allowance 反而会把下边距压成 0。
+     */
     fun bottomMarginAllowance(state: WatermarkState, canvasWidth: Int): Float =
         if (state.style.layout == "MARK_CLOCK") canvasWidth * 0.020f else 0f
 
