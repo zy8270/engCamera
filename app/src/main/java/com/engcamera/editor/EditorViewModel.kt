@@ -480,7 +480,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
         }
     }
 
-    /** 图片字段「重置」= 改回空文字字段（保留原 id/顺序/开关，内容清空） */
+    /**
+     * 图片字段「重置」= 删掉图片、切回普通文字字段。
+     *
+     * v0.6.63 修订（用户需求 2026-12-09）：**恢复原文字内容**。普通文字字段「添加图片」
+     * 就地转成图片时，原标签/内容一直缓存在字段上（图片形态下不渲染、列表里也不显示），
+     * 所以这里把 type 改回 NOTE、清掉 imageFile 即可——标签与 value 本来就是原值，不动它们。
+     *
+     * 只有「本来就不是从文字字段转来的」图片（新建时直接选的图，label=「图片水印」、
+     * value 为空）才把标签换成「备注」，避免列表里留一个叫「图片水印」的文字行。
+     */
     fun resetImageFieldToText(field: WatermarkField) {
         repo.update { s ->
             s.copy(
@@ -488,8 +497,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
                     if (it.id == field.id) {
                         it.copy(
                             type = FieldType.NOTE,
-                            label = "备注",
-                            value = "",
+                            // 「图片水印」是新建图片字段的默认标签（不是用户写的文字）→ 换成「备注」；
+                            // 其余标签都是用户原来那条文字字段的，原样保留
+                            label = field.label.takeIf {
+                                it.isNotBlank() && it != "图片水印"
+                            } ?: "备注",
+                            // value 完全不动：缓存的原文字在这里被恢复
                             imageFile = "",
                         )
                     } else {

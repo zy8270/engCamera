@@ -50,6 +50,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CheckCircle
@@ -284,6 +285,11 @@ fun EditorScreen(
     var editingField by remember { mutableStateOf<WatermarkField?>(null) }
     // 图片字段的编辑对话框（v0.6.63）：走独立的图片形态，不复用文字对话框
     var editingImageField by remember { mutableStateOf<WatermarkField?>(null) }
+    // 普通字段「添加图片」→ 就地转成图片字段（v0.6.63，用户需求 2026-12-09）：
+    // - convertingFromText：转换前的原字段，图片对话框里点「重置」要原样还原它（标签/内容都在）
+    // - pendingImagePick：已选好但还没存盘的相册图，交给图片对话框打开时补存
+    var convertingFromText by remember { mutableStateOf<WatermarkField?>(null) }
+    var pendingImagePick by remember { mutableStateOf<android.net.Uri?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showProjectGroups by remember { mutableStateOf(false) }
     var showTemplates by remember { mutableStateOf(false) }
@@ -296,6 +302,8 @@ fun EditorScreen(
         if (closeAllDialogs) {
             editingField = null
             editingImageField = null
+            convertingFromText = null
+            pendingImagePick = null
             showAddDialog = false
             showProjectGroups = false
             showTemplates = false
@@ -880,26 +888,61 @@ fun EditorScreen(
                 vm.updateField(field.id, label, value, isTitle, enable = false)
                 editingField = null
             },
+            onPickImage = { uri ->
+                // 关掉文字对话框，转由图片对话框接管（图片字段的编辑/新增统一走那条路径）
+                convertingFromText = field
+                pendingImagePick = uri
+                editingField = null
+            },
         )
     }
 
-    editingImageField?.let { field ->
+    // 图片字段对话框：编辑已有图片字段，或普通字段「添加图片」后就地转换（v0.6.63）
+    (editingImageField ?: convertingFromText)?.let { field ->
+        val converting = editingImageField == null
         AddFieldDialog(
-            onDismiss = { editingImageField = null },
-            onSaveImage = { uri, cb -> vm.saveImageForField(uri, cb) },
-            onConfirmText = { _, _, _ ->
-                // 编辑已有图片字段时不会走到这里（图片形态只有 onConfirmImage / onResetToText）
+            onDismiss = {
                 editingImageField = null
+                convertingFromText = null
+                pendingImagePick = null
+            },
+            onSaveImage = { uri, cb -> vm.saveImageForField(uri, cb) },
+            onConfirmText = { _, label, value ->
+                // 编辑已有图片字段时不会走到这里；只有"文字字段转图片但存图失败"退回文字形态
+                // 才可能命中——此时把用户刚改的标签/内容照常写回，不丢改动
+                if (converting) {
+                    vm.updateField(field.id, label, value, field.isTitle)
+                }
+                editingImageField = null
+                convertingFromText = null
+                pendingImagePick = null
             },
             onConfirmImage = { updated ->
-                vm.updateImageField(updated)
+                // 转换时 updateImageField 直接把原字段换成图片字段（id/顺序/开关都保留）；
+                // 开关强制打开——用户刚主动加了一张图，不显示出来只会以为没生效
+                vm.updateImageField(updated.copy(enabled = true))
                 editingImageField = null
+                convertingFromText = null
+                pendingImagePick = null
             },
             existingImage = field,
-            onResetToText = { f ->
-                vm.resetImageFieldToText(f)
+            onResetToText = { _ ->
+                // 删图切回文字字段：resetImageFieldToText 会把缓存的标签/内容原样还原，
+                // 所以「就地转换」和「本来就是图片」两条路径共用同一个实现
+                vm.resetImageFieldToText(field)
                 editingImageField = null
+                convertingFromText = null
+                pendingImagePick = null
             },
+            // 确定并保存（编辑）/ 添加（新增与就地转换）都直接回相机页
+            onConfirmImageAndSave = { updated ->
+                vm.updateImageField(updated.copy(enabled = true))
+                editingImageField = null
+                convertingFromText = null
+                pendingImagePick = null
+                exitEditor()
+            },
+            initialPick = pendingImagePick,
         )
     }
 
@@ -914,6 +957,13 @@ fun EditorScreen(
             onConfirmImage = { field ->
                 vm.addImageField(field)
                 showAddDialog = false
+            },
+            // 新增图片走「添加」按钮（= onConfirmImageAndSave，用户需求 2026-12-09）：
+            // 存好字段后直接回相机页，让用户第一时间看到刚加的图片
+            onConfirmImageAndSave = { field ->
+                vm.addImageField(field)
+                showAddDialog = false
+                exitEditor()
             },
         )
     }
@@ -1483,7 +1533,13 @@ private fun FieldRow(
                     .pointerInput(field.id) { detectTapGestures { currentOnEdit() } },
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(I18n.t(field.label), fontWeight = FontWeight.Medium)
+                    Text(
+                        // 图片字段固定显示「图片水印」（用户需求 2026-12-09）：它的 label
+                        // 是转换前文字字段的缓存（删图切回时还原用），直接显示会让人
+                        // 以为没转换成功
+                        I18n.t(if (field.type == FieldType.IMAGE) "图片水印" else field.label),
+                        fontWeight = FontWeight.Medium,
+                    )
                     if (field.isTitle) {
                         Spacer(Modifier.width(6.dp))
                         Text(
@@ -1505,7 +1561,14 @@ private fun FieldRow(
                     }
                 }
                 Text(
-                    field.value.ifBlank {
+                    // 图片字段（v0.6.63）的副行**固定显示图片尺寸**，不看 field.value——
+                    // 图片字段的文字内容不参与渲染，用户要的是「这张图多大」
+                    // （用户需求 2026-12-09：显示 xxpx × xxpx）
+                    if (field.type == FieldType.IMAGE) {
+                        imageFieldSubtitle(field)
+                    } else {
+                        field.value
+                    }.ifBlank {
                         when (field.type) {
                             FieldType.DATETIME -> I18n.t("拍照时自动填写时间")
                             FieldType.LOCATION -> I18n.t("自动定位（可点此处手动编辑）")
@@ -1515,13 +1578,7 @@ private fun FieldRow(
                             FieldType.VERIFY -> I18n.t("默认：已验证照片真实性")
                             // 巡逻副标题（v0.6.51）：同上，留空=「执勤巡逻」
                             FieldType.SUBTITLE -> I18n.t("默认：执勤巡逻")
-                            // 图片水印（v0.6.63）：副行显示大小+位置，点开可改
-                            FieldType.IMAGE -> if (field.imageFile.isBlank()) {
-                                I18n.t("未选择图片")
-                            } else {
-                                I18n.t("图片水印") + " · " + "${(field.imageSize * 100).roundToInt()}%" +
-                                    " · " + "${field.imageOpacity}%"
-                            }
+                            FieldType.IMAGE -> I18n.t("未选择图片")
                             else -> I18n.t("未填写")
                         }
                     },
@@ -1538,6 +1595,26 @@ private fun FieldRow(
                 }
             }
         }
+    }
+}
+
+/**
+ * 图片字段在编辑器列表里的副行文案（v0.6.63，用户需求 2026-12-09）。
+ *
+ * 用户明确要看到图片的**像素尺寸**（「1080px × 1440px」）。只读文件头 bounds，
+ * 不解码位图——列表滚动时每行都会调它。
+ *
+ * 尺寸取不到（文件丢失/尚未落盘）时退回「图片水印 · 大小% · 不透明度%」，
+ * 至少让用户知道这行是张图而不是空字段。
+ */
+private fun imageFieldSubtitle(field: WatermarkField): String {
+    if (field.imageFile.isBlank()) return ""
+    val dim = com.engcamera.util.WatermarkImageStore.dimensionsOf(field.imageFile)
+    return if (dim != null) {
+        "${dim.first}px × ${dim.second}px"
+    } else {
+        I18n.t("图片水印") + " · " + "${(field.imageSize * 100).roundToInt()}%" +
+            " · " + "${field.imageOpacity}%"
     }
 }
 
@@ -1699,6 +1776,11 @@ private fun EditFieldDialog(
     onConfirmAndSave: (label: String, value: String, isTitle: Boolean, picked: AddressParts?) -> Unit,
     /** 重置/清空（时间/位置/天气回自动、计数回 1）：不自动打开字段开关 */
     onResetField: (label: String, value: String, isTitle: Boolean) -> Unit,
+    /**
+     * v0.6.63（用户需求 2026-12-09）：普通文字字段也能就地转成图片字段。
+     * 点标题栏右上角「添加图片」→ 选图 → 上层关掉本对话框、带着这张图打开图片对话框。
+     */
+    onPickImage: (android.net.Uri) -> Unit = {},
 ) {
     // key 用 field.id（稳定标识），避免 field 对象在重组时被重建（如上层重组传了结构相等但不同实例）
     var label by remember(field.id) { mutableStateOf(field.label) }
@@ -1860,6 +1942,10 @@ private fun EditFieldDialog(
         (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
             ?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
     }
+    // 「添加图片」选图（v0.6.63）：选完直接交给上层（关本框 → 开图片对话框）
+    val imagePickLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri -> if (uri != null) onPickImage(uri) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1923,6 +2009,33 @@ private fun EditFieldDialog(
                             },
                             style = MaterialTheme.typography.labelMedium,
                         )
+                    }
+                }
+                // 「添加图片」（v0.6.63，用户需求 2026-12-09）：原来只有"新建字段"时才有，
+                // 图片字段被 X 重置回备注后就再也加不回图片。这里给**普通文字字段**补上同一入口：
+                // 选图 → 上层关掉本对话框、带着这张图打开图片对话框 → 确定后本字段就地转成图片。
+                // 只对可自由改写的行开放（备注/自定义）：时间/位置/天气/标题/盾牌是模板固定行，
+                // 转成图片等于把水印的核心行弄丢。
+                if (field.type == FieldType.NOTE || field.type == FieldType.CUSTOM) {
+                    TextButton(
+                        onClick = {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                            imagePickLauncher.launch(
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                ),
+                            )
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.AddPhotoAlternate,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(I18n.t("添加图片"), style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -2337,8 +2450,9 @@ private fun EditFieldDialog(
     }
 }
 
+/** 对话框底部等内边距文字按钮（同包内图片字段对话框也用，保证两处版式一致） */
 @Composable
-private fun DialogActionText(text: String, onClick: () -> Unit) {
+internal fun DialogActionText(text: String, onClick: () -> Unit) {
     Text(
         text,
         style = MaterialTheme.typography.labelLarge,

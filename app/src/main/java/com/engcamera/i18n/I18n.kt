@@ -143,6 +143,8 @@ private val EN_DICT: Map<String, String> = mapOf(
     "改用文字字段？" to "Switch back to a text field?",
     "将清除已选择的图片，这个字段会变回文字字段（内容为空）。" to
         "The selected image will be cleared and this field becomes an empty text field.",
+    "将清除已选择的图片，这个字段会还原为原来的文字字段。" to
+        "The selected image will be cleared and this field is restored to its original text field.",
     "删除这张图片？" to "Delete this image?",
     "将把这张图片水印从当前工程里移除，删除后需要重新从相册选择。" to
         "This image watermark will be removed from the current project. You will need to pick it again from the gallery.",

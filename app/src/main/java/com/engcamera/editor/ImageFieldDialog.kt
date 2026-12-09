@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -33,6 +34,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +65,10 @@ import kotlin.math.roundToInt
  * 重置=把该字段改回空文字字段。
  *
  * @param onSaveImage 选图后存盘（IO 在 VM 里做），回调 (文件名, 建议大小比例)
+ * @param onConfirmImageAndSave 编辑图片字段时的「确定并保存」：保存后直接回相机页
+ *        （v0.6.63，用户需求 2026-12-09：确定回水印编辑器，确定并保存回首页）
+ * @param initialPick 从文字字段的「添加图片」过来时带上的相册图：对话框一出现就存盘，
+ *        让普通字段可以就地转成图片字段（用户需求 2026-12-09）
  */
 @Composable
 fun AddFieldDialog(
@@ -74,35 +80,83 @@ fun AddFieldDialog(
     existingImage: WatermarkField? = null,
     /** 图片形态「重置」→ 改回空文字字段（编辑模式用；新增模式只回到文字输入框） */
     onResetToText: (WatermarkField) -> Unit = {},
+    onConfirmImageAndSave: (WatermarkField) -> Unit = {},
+    initialPick: Uri? = null,
 ) {
-    var label by remember { mutableStateOf("") }
-    var value by remember { mutableStateOf("") }
+    // 文字形态的输入框初值取自原字段：普通字段「添加图片」转过来时，万一存图失败
+    // 退回文字形态，用户看到的还是自己原来的标签/内容（不会被清空）
+    var label by remember(existingImage?.id) { mutableStateOf(existingImage?.label.orEmpty()) }
+    var value by remember(existingImage?.id) { mutableStateOf(existingImage?.value.orEmpty()) }
     // 图片形态的字段草稿（非空 = 图片形态）
     var image by remember(existingImage?.id) { mutableStateOf(existingImage) }
     var confirmReset by remember { mutableStateOf(false) }
     var optionsOpen by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
+    // 带图进来（就地转换）时一开框就在存盘，直接把加载态点亮，避免闪一下「点击选择图片」
+    var saving by remember { mutableStateOf(initialPick != null) }
+
+    // 已有图片 = 编辑；否则是**新加图片**（含把普通文字字段就地转成图片字段）。
+    // 两者的按钮语义不同（用户需求 2026-12-09）：新加→「添加」直接回首页看效果；
+    // 编辑→「确定」回水印编辑器，另有「确定并保存」直接回首页。
+    val hasImage = existingImage?.imageFile?.isNotBlank() == true
+
+    /**
+     * 字段上是否**缓存着原文字内容**（用户需求 2026-12-09）。
+     *
+     * 普通文字字段「添加图片」就地转换时，原 label/value 一直留在字段上：
+     * 图片形态下不渲染、列表里也不显示，就等着「删图切回文字字段」时还原。
+     * 所以重置文案要说「还原」而不是「清空」。
+     */
+    val hasCachedText = existingImage != null && existingImage.imageFile.isNotBlank() &&
+        existingImage.label.isNotBlank() && existingImage.label != "图片水印"
+
+    /** 存盘成功后把文件名/大小比例写进草稿（首次进入时创建图片字段草稿） */
+    fun applySavedImage(name: String, ratio: Float) {
+        val base = image ?: WatermarkField(
+            id = "c_${System.currentTimeMillis()}",
+            type = FieldType.IMAGE,
+            // 不能用「图片」当标签：词典里它是「Photos」（相册语境），行标题会翻错
+            label = "图片水印",
+            value = "",
+            // 默认贴在**水印块上方**（用户原话「贴着蓝线上方放一张图片」）；
+            // 图片太大压不住边时可以拖，也可以点 9 宫格换位置
+            imageX = com.engcamera.watermark.ImageWatermark.DEFAULT_X,
+            imageY = com.engcamera.watermark.ImageWatermark.DEFAULT_Y,
+        )
+        image = base.copy(
+            imageFile = name,
+            imageSize = ratio,
+            // 普通文字字段就地转图片时草稿的类型还是 NOTE/CUSTOM，必须在这里改成 IMAGE
+            // （否则「确定」写回的是个带图片文件名却仍按文字渲染的字段）。
+            //
+            // v0.6.63 修订（用户需求 2026-12-09）：**标签与内容原样保留**——它们是
+            // 「用户原来写的文字」的缓存，图片形态下不参与渲染（渲染器过滤掉 IMAGE），
+            // 也不显示在列表里（列表对图片行固定显示「图片水印」+ 尺寸）。
+            // 用户删掉图片切回文字字段时，这两项就是被恢复的原内容。
+            type = FieldType.IMAGE,
+        )
+    }
+
+    fun savePicked(uri: Uri) {
+        saving = true
+        onSaveImage(uri) { name, ratio ->
+            saving = false
+            if (name.isBlank()) return@onSaveImage
+            applySavedImage(name, ratio)
+        }
+    }
+
+    // 从普通字段的「添加图片」进来时，相册图在进入对话框前就选好了——这里补存盘
+    // （只跑一次：initialPick 不变则不重复存）
+    LaunchedEffect(initialPick) {
+        val uri = initialPick ?: return@LaunchedEffect
+        savePicked(uri)
+    }
 
     val pickLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        saving = true
-        onSaveImage(uri) { name, ratio ->
-            saving = false
-            if (name.isBlank()) return@onSaveImage
-            image = (image ?: WatermarkField(
-                id = "c_${System.currentTimeMillis()}",
-                type = FieldType.IMAGE,
-                // 不能用「图片」当标签：词典里它是「Photos」（相册语境），行标题会翻错
-                label = "图片水印",
-                value = "",
-                // 默认贴在**水印块上方**（用户原话「贴着蓝线上方放一张图片」）；
-                // 图片太大压不住边时可以拖，也可以点 9 宫格换位置
-                imageX = com.engcamera.watermark.ImageWatermark.DEFAULT_X,
-                imageY = com.engcamera.watermark.ImageWatermark.DEFAULT_Y,
-            )).copy(imageFile = name, imageSize = ratio)
-        }
+        savePicked(uri)
     }
     val launchPicker = {
         pickLauncher.launch(
@@ -115,7 +169,16 @@ fun AddFieldDialog(
         AlertDialog(
             onDismissRequest = { confirmReset = false },
             title = { Text(I18n.t("改用文字字段？")) },
-            text = { Text(I18n.t("将清除已选择的图片，这个字段会变回文字字段（内容为空）。")) },
+            text = {
+                Text(
+                    // 有缓存文字（原文字字段转来的）→ 切回时内容会恢复，别吓用户说会清空
+                    if (hasCachedText) {
+                        I18n.t("将清除已选择的图片，这个字段会还原为原来的文字字段。")
+                    } else {
+                        I18n.t("将清除已选择的图片，这个字段会变回文字字段（内容为空）。")
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmReset = false
@@ -145,7 +208,15 @@ fun AddFieldDialog(
                 if (img != null) {
                     TextButton(onClick = { confirmReset = true }) { Text(I18n.t("重置")) }
                 } else {
+                    // v0.6.63 修订（用户反馈 2026-12-09）：新增字段时也要有图标，
+                    // 与「编辑字段」标题栏里的「添加图片」保持同一视觉（原来只有纯文字）
                     TextButton(onClick = { launchPicker() }, enabled = !saving) {
+                        Icon(
+                            Icons.Default.AddPhotoAlternate,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
                         Text(I18n.t("添加图片"))
                     }
                 }
@@ -231,23 +302,42 @@ fun AddFieldDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            // 按钮组语义（用户需求 2026-12-09）：
+            // - 新加图片 → 单个「添加」，保存后**直接回首页**，让用户第一时间看到图片
+            // - 编辑已有图片 → 「取消 / 确定（回水印编辑器）/ 确定并保存（回首页）」
+            // - 文字形态 → 「取消 / 确定」或（新增）「取消 / 添加」
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                DialogActionText(I18n.t("取消"), onDismiss)
                 val cur = image
                 if (cur != null) {
-                    if (cur.imageFile.isBlank()) {
-                        // 还没选图就点确定：没意义，等同取消（不落一个空图片字段）
-                        onDismiss()
+                    if (hasImage) {
+                        // 编辑图片字段：确定 = 只回编辑器（用户还要继续调其他字段）
+                        DialogActionText(I18n.t("确定")) {
+                            if (cur.imageFile.isBlank()) onDismiss() else onConfirmImage(cur)
+                        }
+                        // 确定并保存：回首页（与文字字段的「确定并保存」同语义）
+                        DialogActionText(I18n.t("确定并保存")) {
+                            if (cur.imageFile.isBlank()) onDismiss() else onConfirmImageAndSave(cur)
+                        }
                     } else {
-                        onConfirmImage(cur)
+                        // 新加图片：添加即回首页（用户需求：第一时间看到添加的图片）
+                        DialogActionText(I18n.t("添加")) {
+                            if (cur.imageFile.isBlank()) {
+                                // 还没选图就点确定：没意义，等同取消（不落一个空图片字段）
+                                onDismiss()
+                            } else {
+                                onConfirmImageAndSave(cur)
+                            }
+                        }
                     }
                 } else {
-                    onConfirmText(FieldType.NOTE, label, value)
+                    DialogActionText(I18n.t(if (existingImage != null) "确定" else "添加")) {
+                        onConfirmText(FieldType.NOTE, label, value)
+                    }
                 }
-            }) { Text(I18n.t(if (existingImage != null) "确定" else "添加")) }
+            }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(I18n.t("取消")) }
-        },
+        dismissButton = null,
     )
 }
 
@@ -261,6 +351,10 @@ private fun ImagePreviewBox(
 ) {
     val bmp = remember(fileName) {
         com.engcamera.util.WatermarkImageStore.current(fileName)
+    }
+    // 像素尺寸（用户需求 2026-12-09）：只读文件头，不解码
+    val dim = remember(fileName) {
+        com.engcamera.util.WatermarkImageStore.dimensionsOf(fileName)
     }
     Box(
         Modifier
@@ -284,6 +378,20 @@ private fun ImagePreviewBox(
                 I18n.t(if (saving) "正在读取图片…" else "点击选择图片"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // 尺寸角标（左下角）：与编辑器列表里的副行同口径
+        if (dim != null) {
+            Text(
+                "${dim.first}px × ${dim.second}px",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0x99000000))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
         if (bmp != null) {

@@ -77,6 +77,26 @@ object WatermarkImageStore {
     fun originalLongEdgeOf(fileName: String): Int? = originalLongEdge[fileName]
 
     /**
+     * 图片像素尺寸（宽 × 高），给编辑器字段行显示「1080px × 1440px」用。
+     *
+     * 只读文件头 bounds、**不解码整张位图**——列表每行都可能显示尺寸，
+     * 为了一行文字去解一张 2048px 的图不值当。落盘时已按 EXIF 转正，
+     * 所以文件本身的宽高就是最终朝向。
+     */
+    fun dimensionsOf(fileName: String): Pair<Int, Int>? {
+        val ctx = appContext ?: return null
+        if (fileName.isBlank()) return null
+        return runCatching {
+            val f = fileOf(ctx, fileName)
+            if (!f.exists()) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(f.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) null
+            else bounds.outWidth to bounds.outHeight
+        }.getOrNull()
+    }
+
+    /**
      * 清理不再被任何工程引用的图片文件（启动时跑一次）。
      *
      * 为什么不在删除字段时立即删：同一张图可能被多个工程组引用（新建工程会复制当前工程），
