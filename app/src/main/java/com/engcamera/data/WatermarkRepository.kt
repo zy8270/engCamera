@@ -995,6 +995,13 @@ class WatermarkRepository(private val context: Context) {
                 enabled = if (def.forceEnabled) def.enabled else (existing?.enabled ?: def.enabled),
                 isTitle = def.isTitle,
                 deletable = def.deletable,
+                // 字段高亮（v0.6.66）：开关/预设编号/微调全部跟字段走——用户切模板后
+                // 「工程模板第 1 个高亮预设」自动对应目标模板的第 1 个预设（用户拍板）
+                highlight = existing?.highlight ?: false,
+                highlightPreset = existing?.highlightPreset ?: 0,
+                highlightScale = existing?.highlightScale ?: -1f,
+                highlightGlow = existing?.highlightGlow ?: -1f,
+                highlightColor = existing?.highlightColor ?: 0L,
             )
         }
         // 图片水印（v0.6.63，用户拍板 2026-12-08）：**切换模板不清除**，保留在原位。

@@ -548,6 +548,41 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
     /** 字段填写历史（按标签，新在后，最多 5 条），编辑对话框快速填充用 */
     val fieldHistory: StateFlow<Map<String, List<String>>> = repo.fieldHistory
 
+    /**
+     * 更新字段高亮（v0.6.66，用户需求 2026-12-11）。
+     *
+     * 立即落盘：面板里调完就能在预览/成片里看到，关掉面板不用再点「确定」。
+     * 只改这几个高亮字段，标签/内容/开关原样保留。
+     */
+    fun setFieldHighlight(
+        id: String,
+        enabled: Boolean,
+        preset: Int,
+        scale: Float,
+        glow: Float,
+        color: Long,
+        // 拉杆拖动中传 false（只更内存，面板里实时见效），松手/开关/换预设再落盘
+        persist: Boolean = true,
+    ) {
+        repo.update(persist = persist) { s ->
+            s.copy(
+                fields = s.fields.map {
+                    if (it.id == id) {
+                        it.copy(
+                            highlight = enabled,
+                            highlightPreset = preset,
+                            highlightScale = scale,
+                            highlightGlow = glow,
+                            highlightColor = color,
+                        )
+                    } else {
+                        it
+                    }
+                },
+            )
+        }
+    }
+
     /** 工程组 */
     override val projects: StateFlow<com.engcamera.data.ProjectGroups> = repo.projects
 

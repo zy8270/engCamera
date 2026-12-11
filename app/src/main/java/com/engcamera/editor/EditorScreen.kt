@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -139,12 +140,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.engcamera.data.AddressParts
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.FieldType
+import com.engcamera.data.WatermarkState
 import com.engcamera.data.WatermarkStyle
 import com.engcamera.data.addressKeyLabel
 import com.engcamera.data.assembleAddress
 import com.engcamera.data.assembledLocation
 import com.engcamera.data.parseAddressKeys
 import com.engcamera.data.WatermarkField
+import com.engcamera.data.TemplateBackend
+import com.engcamera.data.WatermarkTemplates
 import com.engcamera.ui.theme.LocalAppDarkTheme
 import com.engcamera.watermark.WatermarkRenderer
 import kotlin.math.roundToInt
@@ -873,6 +877,16 @@ fun EditorScreen(
             onPickLogo = { uri -> vm.setLogo(uri) },
             onResetLogo = { vm.resetLogo() },
             onLogoSizeChange = { vm.setTemplateScalar("logoSize", it) },
+            // 字段高亮（v0.6.66）：入口只在普通文字字段（deletable）出现；
+            // 网页模板走 HTML 渲染，首批不支持（按钮置灰）
+            highlightSupported = WatermarkTemplates.find(state.templateId)?.backend
+                ?.let { it == TemplateBackend.NATIVE } ?: true,
+            templateStyle = state.style,
+            previewState = state,
+            previewDynamic = dynamic,
+            onHighlightChange = { on, preset, scale, glow, color, persist ->
+                vm.setFieldHighlight(field.id, on, preset, scale, glow, color, persist)
+            },
             onDismiss = { editingField = null },
             onConfirm = { label, value, isTitle, picked ->
                 vm.updateField(field.id, label, value, isTitle, pickedAddress = picked)
@@ -1559,6 +1573,15 @@ private fun FieldRow(
                             color = Color(0xFFFFB300),
                         )
                     }
+                    // 字段高亮 tag（v0.6.66，用户需求 2026-12-11：高亮的字段标题要加「高亮」tag）
+                    if (field.highlight && field.deletable && field.type != FieldType.IMAGE) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            I18n.t("高亮"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
                 Text(
                     // 图片字段（v0.6.63）的副行**固定显示图片尺寸**，不看 field.value——
@@ -1769,6 +1792,13 @@ private fun EditFieldDialog(
     onPickLogo: (android.net.Uri) -> Unit,
     onResetLogo: () -> Unit,
     onLogoSizeChange: (Float) -> Unit,
+    // 字段高亮（v0.6.66，用户需求 2026-12-11）：只对普通文字字段开放
+    highlightSupported: Boolean,
+    templateStyle: WatermarkStyle,
+    /** 高亮面板顶部实时预览用：当前完整水印状态 + 动态值（渲染真实模板，所见即所得） */
+    previewState: WatermarkState,
+    previewDynamic: DynamicValues,
+    onHighlightChange: (Boolean, Int, Float, Float, Long, Boolean) -> Unit,
     onDismiss: () -> Unit,
     // v0.6.59（用户需求 2026-12-06）：提交时把"选中的搜索地点"一并带出，
     // 由上层写回字段（pickedAddress），下次打开对话框层级开关仍作用于该地址
@@ -1850,6 +1880,15 @@ private fun EditFieldDialog(
     var pickedParts by remember(field.id) {
         mutableStateOf(field.pickedAddress)
     }
+    // ---- 字段高亮（v0.6.66）----
+    // 面板里的改动立即写回仓库，这里保留一份本地状态：editingField 是打开对话框时的字段快照，
+    // 不随仓库更新，按钮图标/面板内容都得读本地值才不会"点完没反应"
+    var hlEnabled by remember(field.id) { mutableStateOf(field.highlight) }
+    var hlPreset by remember(field.id) { mutableIntStateOf(field.highlightPreset) }
+    var hlScale by remember(field.id) { mutableFloatStateOf(field.highlightScale) }
+    var hlGlow by remember(field.id) { mutableFloatStateOf(field.highlightGlow) }
+    var hlColor by remember(field.id) { mutableStateOf(field.highlightColor) }
+    var showHighlight by remember(field.id) { mutableStateOf(false) }
     /** 用户输入（打字、点历史记录）：进入自定义 */
     fun markUserEdit(t: String) {
         setValueText(t)
@@ -2091,6 +2130,26 @@ private fun EditFieldDialog(
                                         focusManager.clearFocus()
                                         keyboard?.hide()
                                         showLocationSearch = true
+                                    },
+                                )
+                            }}
+                            // 字段高亮入口（v0.6.66，用户需求 2026-12-11）：
+                            // 普通文字字段（deletable：备注/自定义）标签框右侧一个按钮，
+                            // 尺寸样式与时间/位置的选择按钮一致；启用时图标高亮、未启用置灰
+                            field.deletable -> {{
+                                FieldPickerButton(
+                                    icon = Icons.Default.AutoAwesome,
+                                    desc = I18n.t("字段高亮"),
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        keyboard?.hide()
+                                        showHighlight = true
+                                    },
+                                    enabled = highlightSupported,
+                                    tint = when {
+                                        !highlightSupported -> null
+                                        hlEnabled -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                 )
                             }}
@@ -2446,6 +2505,32 @@ private fun EditFieldDialog(
                     Text(I18n.t("取消"))
                 }
             },
+        )
+    }
+
+    // 字段高亮面板（v0.6.66）：顶部开关 → 预设可视化 → 字体选项（发光颜色折叠）
+    if (showHighlight) {
+        HighlightFieldDialog(
+            fieldLabel = field.label.ifBlank { "备注" },
+            enabled = hlEnabled,
+            preset = hlPreset,
+            scale = hlScale,
+            glow = hlGlow,
+            color = hlColor,
+            style = templateStyle,
+            supported = highlightSupported,
+            previewState = previewState,
+            previewDynamic = previewDynamic,
+            fieldId = field.id,
+            onChange = { on, pst, sc, gl, co, persist ->
+                hlEnabled = on
+                hlPreset = pst
+                hlScale = sc
+                hlGlow = gl
+                hlColor = co
+                onHighlightChange(on, pst, sc, gl, co, persist)
+            },
+            onDismiss = { showHighlight = false },
         )
     }
 }
@@ -2854,6 +2939,9 @@ private fun FieldPickerButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     desc: String,
     onClick: () -> Unit,
+    // 字段高亮按钮（v0.6.66）：未启用时图标置灰，启用时用主题色高亮
+    enabled: Boolean = true,
+    tint: Color? = null,
 ) {
     Box(
         Modifier
@@ -2866,13 +2954,17 @@ private fun FieldPickerButton(
                 MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
                 RoundedCornerShape(8.dp),
             )
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             icon,
             contentDescription = desc,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = tint ?: if (enabled) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+            },
             modifier = Modifier.size(20.dp),
         )
     }

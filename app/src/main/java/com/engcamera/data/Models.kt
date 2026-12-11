@@ -87,6 +87,26 @@ data class WatermarkField(
      * 用户可再用拉杆微调。
      */
     val imageSize: Float = 0.35f,
+    /**
+     * ---- 字段高亮（v0.6.66，用户需求 2026-12-11）----
+     *
+     * 只对**普通文字字段**开放（deletable=true：备注 / 新增的自定义字段）。
+     * 效果=在该模板原有字号/字色基础上加粗、放大、外发光等，让这一行在成片里更醒目；
+     * 每个水印模板有一套自己的预设（字体/底色不同，发光色与渐变也不同），
+     * 见 [com.engcamera.watermark.FieldHighlight]。
+     *
+     * [highlightPreset] 是**编号**，切水印模板时编号原样带过去（工程模板第 1 个预设
+     * → 液态玻璃第 1 个预设），所以每款模板的预设数保持一致。
+     */
+    val highlight: Boolean = false,
+    /** 高亮预设编号（0..PRESET_COUNT-1） */
+    val highlightPreset: Int = 0,
+    /** 字号倍率微调；-1 = 跟随预设，>0 = 用户拉杆值 */
+    val highlightScale: Float = -1f,
+    /** 发光强度微调；-1 = 跟随预设，0 = 关闭发光，>0 = 倍率 */
+    val highlightGlow: Float = -1f,
+    /** 发光/渐变主色覆盖；0 = 跟随预设 */
+    val highlightColor: Long = 0L,
     /** 图片不透明度百分比（10~100，默认 100）；只有它在字段面板外面，其余折叠 */
     val imageOpacity: Int = 100,
     /**

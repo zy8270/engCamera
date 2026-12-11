@@ -201,6 +201,8 @@ object WatermarkRenderer {
         val pad: Float,
         val blockWidth: Int,
         val corner: Float,
+        /** 与 rows 一一对应：该行是否用了字段高亮画笔（液态玻璃要跳过自带的投影遍） */
+        val rowHighlighted: List<Boolean> = emptyList(),
     )
 
     private fun measureTexts(
@@ -245,9 +247,13 @@ object WatermarkRenderer {
             // 字段标签随界面语言（显示点翻译，存量数据不动；自定义标签词典未命中回退原文）
             val labelTxt = if (f.label.isBlank()) "" else com.engcamera.i18n.I18n.t(f.label)
             val text = if (labelTxt.isBlank()) displayText(f, dynamic, style) else "$labelTxt：${displayText(f, dynamic, style)}"
-            newLayout(text, bodyPaint, textWidth)
+            // 字段高亮（v0.6.66）：只有高亮字段换一套画笔，其余行仍用共享的 bodyPaint
+            val rowPaint = FieldHighlight.paint(bodyPaint, f, style, width.toFloat(), text)
+            newLayout(text, rowPaint, textWidth)
         }
-        return Texts(title, rows, titlePaint, bodyPaint, pad, blockWidth, corner)
+        val rowHighlighted = enabled.filter { !it.isTitle }
+            .map { it.highlight && FieldHighlight.isSupported(style) }
+        return Texts(title, rows, titlePaint, bodyPaint, pad, blockWidth, corner, rowHighlighted)
     }
 
     /**
@@ -472,9 +478,19 @@ object WatermarkRenderer {
         }
         val enabled = state.fields.filter { it.enabled }
         if (enabled.isEmpty()) return emptyBlock()
-        val text = enabled.joinToString("  ·  ") { f ->
-            val v = displayText(f, dynamic, style)
-            if (f.label.isBlank()) v else "${f.label} $v"
+        // 字段高亮（v0.6.66）：本布局把全部字段拼成一行，按行换画笔做不到，
+        // 改用字符 span 只给高亮字段那一段加粗/放大/发光
+        val text = android.text.SpannableStringBuilder().apply {
+            enabled.forEachIndexed { i, f ->
+                if (i > 0) append("  ·  ")
+                val v = displayText(f, dynamic, style)
+                val seg = if (f.label.isBlank()) v else "${f.label} $v"
+                val start = length
+                append(seg)
+                FieldHighlight.spans(f, style, width.toFloat()).forEach { span ->
+                    setSpan(span, start, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
         }
         val padH = width * style.paddingRatio
         // 圆角内切行内缩（液态玻璃同款文字排列算法，用户需求 2026-10-17）：大圆角/
@@ -828,9 +844,12 @@ object WatermarkRenderer {
         val naturalW = (blockW - padL - padR).toInt().coerceAtLeast(1)
         val rows = enabled.filter { !it.isTitle }.map { f ->
             val labelTxt = if (f.label.isBlank()) "" else com.engcamera.i18n.I18n.t(f.label)
-            val value = newLayout(displayText(f, dynamic, style), bodyPaint, valueW)
+            val disp = displayText(f, dynamic, style)
+            // 字段高亮（v0.6.66）：值行换高亮画笔；标签列保持模板原样
+            val rowPaint = FieldHighlight.paint(bodyPaint, f, style, w, disp)
+            val value = newLayout(disp, rowPaint, valueW)
             val natural = if (labelTxt.isNotEmpty() && !isCjkLabel(labelTxt)) {
-                newLayout("${labelTxt}：${displayText(f, dynamic, style)}", bodyPaint, naturalW)
+                newLayout("${labelTxt}：${disp}", rowPaint, naturalW)
             } else null
             LRow(labelTxt, value, natural)
         }
@@ -972,9 +991,11 @@ object WatermarkRenderer {
             if (v.isBlank()) return@mapNotNull null
             val label = if (f.label.isBlank()) "" else com.engcamera.i18n.I18n.t(f.label)
             val text = if (label.isEmpty()) v else "$label：$v"
-            val probe = newLayout(text, notePaint, noteCapW)
+            // 字段高亮（v0.6.66）：备注行是这版的重点，允许单独放大/发光
+            val paint = FieldHighlight.paint(notePaint, f, style, w, text)
+            val probe = newLayout(text, paint, noteCapW)
             val needed = (0 until probe.lineCount).maxOf { probe.getLineWidth(it) }.toInt() + 2
-            newLayout(text, notePaint, needed.coerceAtMost(noteCapW))
+            newLayout(text, paint, needed.coerceAtMost(noteCapW))
         }
         val noteMaxW = noteLayouts.maxOfOrNull { it.width } ?: 0
         val noteLineGap = w * 0.004f
@@ -1175,13 +1196,17 @@ object WatermarkRenderer {
                 FieldType.WEATHER, FieldType.VERIFY, FieldType.SUBTITLE -> Unit
                 FieldType.NOTE -> {
                     val v = displayText(f, dynamic, style)
-                    if (v.isNotBlank()) cardRows += cardRowLayout(v, cardPaint)
+                    if (v.isNotBlank()) {
+                        // 字段高亮（v0.6.66）：备注行换高亮画笔
+                        cardRows += cardRowLayout(v, FieldHighlight.paint(cardPaint, f, style, w, v))
+                    }
                 }
                 else -> {
                     val v = displayText(f, dynamic, style)
                     if (v.isNotBlank()) {
                         val label = if (f.label.isBlank()) "" else com.engcamera.i18n.I18n.t(f.label)
-                        cardRows += cardRowLayout(if (label.isEmpty()) v else "$label：$v", cardPaint)
+                        val text = if (label.isEmpty()) v else "$label：$v"
+                        cardRows += cardRowLayout(text, FieldHighlight.paint(cardPaint, f, style, w, text))
                     }
                 }
             }
@@ -1481,10 +1506,18 @@ object WatermarkRenderer {
         // 备注也受同一条宽度约束（超长自动折行，多行按 layout 高度累计）——
         // 用户要的是「一个拉杆管整个水印的宽度」，备注不能自己跑到画面更右边去
         val noteCapW = (wrapX - noteX).toInt().coerceAtLeast(1)
-        val noteTexts = state.fields
+        val noteItems = state.fields
             .filter { it.enabled && it.type == FieldType.NOTE }
-            .mapNotNull { f -> displayText(f, dynamic, style).takeIf { it.isNotBlank() } }
-        val noteLayouts = noteTexts.map { newLayout(it, notePaint, noteCapW) }
+            .mapNotNull { f ->
+                displayText(f, dynamic, style).takeIf { it.isNotBlank() }?.let { f to it }
+            }
+        // 字段高亮（v0.6.66）：每条备注按自己的画笔排版，内容宽也按高亮后的字号算
+        val noteLayouts = noteItems.map { (f, t) ->
+            newLayout(t, FieldHighlight.paint(notePaint, f, style, w, t), noteCapW)
+        }
+        val noteInkW = noteItems.maxOfOrNull { (f, t) ->
+            FieldHighlight.paint(notePaint, f, style, w, t).measureText(t)
+        } ?: 0f
 
         // ---- 行高与间距 ----
         val rowGap = w * 0.0121f          // 参考图相邻行墨迹间隙 23/960
@@ -1515,8 +1548,7 @@ object WatermarkRenderer {
         }
         val rowsH = rowHeights.sum() + rowGap * (rowHeights.size - 1).coerceAtLeast(0)
         val contentW = maxOf(
-            if (noteTexts.isEmpty()) 0f
-            else noteX + notePaint.measureText(noteTexts.maxBy { it.length }).coerceAtMost(noteCapW.toFloat()),
+            if (noteItems.isEmpty()) 0f else noteX + noteInkW.coerceAtMost(noteCapW.toFloat()),
             valueX + inkWidth(timeText, timePaint),
             if (locLayout != null) valueX + inkWidth(locText, cjkValuePaint, locCapW) else 0f,
             if (coordsLayout != null && coordsText != null) valueX + inkWidth(coordsText, coordsPaint) else 0f,
@@ -1705,9 +1737,11 @@ object WatermarkRenderer {
                     } else {
                         displayText(f, dynamic, style)
                     }
-                    val value = newLayout(disp, bodyPaint, valueW)
+                    // 字段高亮（v0.6.66）：普通行（备注/自定义）换高亮画笔
+                    val rowPaint = FieldHighlight.paint(bodyPaint, f, style, w, disp)
+                    val value = newLayout(disp, rowPaint, valueW)
                     val natural = if (labelTxt.isNotEmpty() && !isCjkLabel(labelTxt)) {
-                        newLayout("${labelTxt}：$disp", bodyPaint, naturalW)
+                        newLayout("${labelTxt}：${disp}", rowPaint, naturalW)
                     } else null
                     entries += MEntry(LRow(labelTxt, value, natural))
                     // 工程白：位置字段后追加经纬度行（「显示经纬度」开关开才加行，
@@ -1798,7 +1832,12 @@ object WatermarkRenderer {
                     val noteField = enabled.firstOrNull { it.type == FieldType.CUSTOM }
                     val noteValue = noteField?.value.orEmpty()
                     val placeholder = noteValue.isBlank()
-                    val textPaint = TextPaint(bodyPaint)
+                    // 字段高亮（v0.6.66）：已填写的施工单位条换高亮画笔；占位提示保持模板原样
+                    val textPaint = if (!placeholder && noteField != null) {
+                        FieldHighlight.paint(bodyPaint, noteField, style, w, noteValue)
+                    } else {
+                        TextPaint(bodyPaint)
+                    }
                     if (placeholder) {
                         textPaint.color = ((0xA6L shl 24) or (style.bodyTextColor and 0x00FFFFFFL)).toInt()
                     }
@@ -1908,19 +1947,21 @@ object WatermarkRenderer {
         val bulletR = w * 0.0052f
         val addrTextX = leftPad + w * 0.0458f
         val addrMaxW = (w * 0.55f - addrTextX).toInt().coerceAtLeast(1)
-        fun iconRow(text: String, person: Boolean): Pair<StaticLayout, Boolean>? {
+        fun iconRow(f: WatermarkField, text: String, person: Boolean): Triple<StaticLayout, Boolean, TextPaint>? {
             if (text.isBlank()) return null
-            val wd = minOf(addrPaint.measureText(text), addrMaxW.toFloat()).toInt().coerceAtLeast(1)
-            return newLayout(text, addrPaint, wd) to person
+            // 字段高亮（v0.6.66）：每条备注/拍摄人按自己的画笔排版（圆点垂直位置也跟着画笔走）
+            val paint = FieldHighlight.paint(addrPaint, f, style, w, text)
+            val wd = minOf(paint.measureText(text), addrMaxW.toFloat()).toInt().coerceAtLeast(1)
+            return Triple(newLayout(text, paint, wd), person, paint)
         }
         val locField = state.fields.firstOrNull { it.type == FieldType.LOCATION && it.enabled }
         val iconRows = buildList {
-            locField?.let { f -> iconRow(displayText(f, dynamic, style), false)?.let { add(it) } }
+            locField?.let { f -> iconRow(f, displayText(f, dynamic, style), false)?.let { add(it) } }
             state.fields.filter { it.enabled && it.type == FieldType.NOTE }.forEach { f ->
-                iconRow(displayText(f, dynamic, style), false)?.let { add(it) }
+                iconRow(f, displayText(f, dynamic, style), false)?.let { add(it) }
             }
             state.fields.filter { it.enabled && it.type == FieldType.CUSTOM }.forEach { f ->
-                iconRow(displayText(f, dynamic, style), true)?.let { add(it) }
+                iconRow(f, displayText(f, dynamic, style), true)?.let { add(it) }
             }
         }
         // 盾牌验证行文字（v0.6.42：改成可编辑字段，留空回落默认文案；字段关闭整行不画）
@@ -1990,14 +2031,14 @@ object WatermarkRenderer {
         canvas.drawText(dateText, leftPad, dateBaseline, datePaint)
         // 图标行（圆点/小人 + 悬挂缩进）
         var rowTop = headerH + gapDate + dateFm.descent + gapAfterDate
-        iconRows.forEach { (layout, person) ->
-            val baseline = rowTop - addrPaint.fontMetrics.ascent
+        iconRows.forEach { (layout, person, paint) ->
+            val baseline = rowTop - paint.fontMetrics.ascent
             if (person) {
                 val iconH = w * 0.030f
                 drawPersonIcon(canvas, bulletCX - iconH / 2f, baseline - iconH * 0.88f, iconH, white)
             } else {
                 canvas.drawCircle(
-                    bulletCX, baseline - addrPaint.textSize * 0.32f, bulletR,
+                    bulletCX, baseline - paint.textSize * 0.32f, bulletR,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply { color = white },
                 )
             }
@@ -2054,8 +2095,11 @@ object WatermarkRenderer {
             ?.let { "${it[0]}年${it[1]}月${it[2]}日" } ?: ""
         val locText = state.fields.firstOrNull { it.type == FieldType.LOCATION && it.enabled }
             ?.let { displayText(it, dynamic, style) } ?: ""
-        val noteTexts = state.fields.filter { it.enabled && it.type == FieldType.NOTE }
-            .map { displayText(it, dynamic, style) }.filter { it.isNotBlank() }
+        // 字段高亮（v0.6.66）：每条备注保留自己的画笔，红方块按各自行高居中
+        val noteFields = state.fields.filter { it.enabled && it.type == FieldType.NOTE }
+            .mapNotNull { f ->
+                displayText(f, dynamic, style).takeIf { it.isNotBlank() }?.let { f to it }
+            }
 
         // ---- 字号（参考图为窄体：字高定 textSize，宽度用 textScaleX 压窄；
         //      数值由 clean 参考图墨迹实测反推——标题墨高 0.0738/宽 0.2831、
@@ -2168,11 +2212,16 @@ object WatermarkRenderer {
         // 墨迹左缘 = 原点 + bounds.left×scaleX → 反向补偿让墨迹正好落在黄框左缘
         val timeDrawX = boxL - inkBounds.left * timePaint.textScaleX
 
-        val addrLayouts = buildList {
-            if (locText.isNotBlank()) add(newLayout(locText, addrPaint, addrW, lineSpacingExtra = bw * 0.011f))
-            noteTexts.forEach { add(newLayout(it, addrPaint, addrW, lineSpacingExtra = bw * 0.011f)) }
+        val addrRows = buildList<Pair<StaticLayout, TextPaint>> {
+            if (locText.isNotBlank()) {
+                add(newLayout(locText, addrPaint, addrW, lineSpacingExtra = bw * 0.011f) to addrPaint)
+            }
+            noteFields.forEach { (f, t) ->
+                val paint = FieldHighlight.paint(addrPaint, f, style, w, t)
+                add(newLayout(t, paint, addrW, lineSpacingExtra = bw * 0.011f) to paint)
+            }
         }
-        val addrH = addrLayouts.sumOf { it.height.toDouble() }.toFloat()
+        val addrH = addrRows.sumOf { it.first.height.toDouble() }.toFloat()
         val baseH = bw * 0.6848f
         val blockH = maxOf(baseH, addrTop + addrH + bw * 0.040f).toInt().coerceAtLeast(1)
         val blockW = bw.toInt().coerceAtLeast(1)
@@ -2310,8 +2359,8 @@ object WatermarkRenderer {
         // 方块对各自那行的第一行垂直居中，多行备注只对齐首行）
         val redPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFB2C18.toInt() }
         var ly = addrTop
-        addrLayouts.forEach { layout ->
-            val rowCenter = ly + (addrPaint.fontSpacing + bw * 0.011f) / 2f
+        addrRows.forEach { (layout, paint) ->
+            val rowCenter = ly + (paint.fontSpacing + bw * 0.011f) / 2f
             canvas.drawRect(
                 redX, rowCenter - redH / 2f, redX + redW, rowCenter + redH / 2f,
                 redPaint,
@@ -2458,12 +2507,14 @@ object WatermarkRenderer {
             )
             y += sep
         }
-        t.rows.forEach { layout ->
-            drawWithShadow(
-                layout,
-                baseInset + cornerLineInset(y, layout.height.toFloat(), blockHeight.toFloat(), cornerClamped),
-                y,
-            )
+        t.rows.forEachIndexed { i, layout ->
+            val x = baseInset + cornerLineInset(y, layout.height.toFloat(), blockHeight.toFloat(), cornerClamped)
+            // 高亮行自带发光：跳过本布局的投影遍，否则两层阴影叠在一起发糊
+            if (t.rowHighlighted.getOrElse(i) { false }) {
+                canvas.save(); canvas.translate(x, y); layout.draw(canvas); canvas.restore()
+            } else {
+                drawWithShadow(layout, x, y)
+            }
             y += layout.height
         }
         return Block(bitmap)
@@ -3195,7 +3246,7 @@ private fun recColorGlow(rec: Int): Int = (rec and 0x00FFFFFF) or (0x59 shl 24)
     private fun shieldRowHeight(w: Float): Float = w * 0.031f + w * 0.006f
 
     private fun newLayout(
-        text: String,
+        text: CharSequence,
         paint: TextPaint,
         width: Int,
         alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
