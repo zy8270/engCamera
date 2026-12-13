@@ -24,15 +24,15 @@ object NavigationQrRenderer {
     private const val LABEL_EXTRA = 0.10f
 
     // 预览与拍照可能在不同线程，只发布绘制完成的结果，不手动回收其他线程仍在用的位图。
-    private class Entry(val url: String, val style: NavigationQrStyle, val qr: Bitmap, val label: Bitmap?) {
+    private class Entry(val url: String, val style: NavigationQrStyle, val qr: Bitmap, val label: Bitmap?, val fixedFonts: Boolean) {
         val codePaint = Paint(0)
         val labelPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     }
 
     @Volatile private var last: Entry? = null
 
-    fun prepare(url: String, style: NavigationQrStyle) {
-        entry(url, style)
+    fun prepare(url: String, style: NavigationQrStyle, fixedFonts: Boolean = false) {
+        entry(url, style, fixedFonts)
     }
 
     internal fun modules(url: String): BitMatrix = QRCodeWriter().encode(
@@ -40,10 +40,10 @@ object NavigationQrRenderer {
         mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M, EncodeHintType.MARGIN to QUIET_ZONE),
     )
 
-    private fun entry(url: String, raw: NavigationQrStyle): Entry? {
+    private fun entry(url: String, raw: NavigationQrStyle, fixedFonts: Boolean): Entry? {
         if (url.isBlank()) return null
         val old = last
-        if (old != null && old.url == url && old.style == raw) return old
+        if (old != null && old.url == url && old.style == raw && old.fixedFonts == fixedFonts) return old
         val style = raw.normalized()
         val sameInk = old?.takeIf { it.style.color == style.color && it.style.opacityPercent == style.opacityPercent }
         val qr = sameInk?.takeIf { it.url == url }?.qr ?: run {
@@ -61,19 +61,20 @@ object NavigationQrRenderer {
             Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
         }
         val label = if (style.caption.isBlank()) null else
-            sameInk?.takeIf { it.style.caption == style.caption && it.qr.width == qr.width }?.label
-                ?: captionBitmap(style, qr.width / MODULE_SCALE)
-        return Entry(url, style, qr, label).also { last = it }
+            sameInk?.takeIf { it.fixedFonts == fixedFonts && it.style.caption == style.caption && it.qr.width == qr.width }?.label
+                ?: captionBitmap(style, qr.width / MODULE_SCALE, fixedFonts)
+        return Entry(url, style, qr, label, fixedFonts).also { last = it }
     }
 
     // 在离屏位图中用墨色直接替换底色。文字与码点都只和照片混合一次。
-    private fun captionBitmap(style: NavigationQrStyle, modules: Int): Bitmap {
+    private fun captionBitmap(style: NavigationQrStyle, modules: Int, fixedFonts: Boolean): Bitmap {
         val w = 800
         val h = (w * (LABEL_EXTRA + QUIET_ZONE.toFloat() / modules)).roundToInt()
         val strip = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         strip.eraseColor(style.panelArgb)
         val text = style.caption
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            if (fixedFonts) typeface = TemplateFonts.body
             color = style.inkArgb
             xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
             textSize = w * 0.13f
@@ -152,9 +153,10 @@ object NavigationQrRenderer {
         position: Int,
         inset: Float,
         style: NavigationQrStyle,
+        fixedFonts: Boolean = false,
     ): AntiCounterfeit.Overlay? {
         if (src.isRecycled) return null
-        val entry = entry(url, style) ?: return null
+        val entry = entry(url, style, fixedFonts) ?: return null
         val box = placement(src.width, src.height, position, 0f, inset, entry.style)
         val (x, y, w, h) = box
         val rows = minOf(h, src.height * 10 / 16 - y)
@@ -177,9 +179,10 @@ object NavigationQrRenderer {
         gravityRollDeg: Float = 0f,
         bottomInset: Float = 0f,
         style: NavigationQrStyle,
+        fixedFonts: Boolean = false,
     ) {
         if (width <= 0 || height <= 0) return
-        val entry = entry(url, style) ?: return
+        val entry = entry(url, style, fixedFonts) ?: return
         val box = placement(width, height, position, gravityRollDeg, bottomInset, entry.style)
         val save = canvas.save()
         try {

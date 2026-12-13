@@ -16,11 +16,13 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.65 · 359** · `engCamera-v0.6.65-359.apk` · [User guide in Chinese](https://zy8270.github.io/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.66 · 361** · `engCamera-v0.6.66-361.apk` · [User guide in Chinese](https://zy8270.github.io/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.65
+## Using v0.6.66
 
-This release adds **Navigation QR codes**. Add a destination to a photo so the recipient can scan it in WeChat and choose a map service. The Watermark Editor now fits more fields on screen with smaller switches, tighter spacing and larger field titles.
+**Eight Today, Mark and Patrol templates now use bundled fonts.** Time, date, location and notes keep a consistent weight across phones, even when someone turns on bold text in Android. The original size, spacing, colors and positioning controls remain available. The other nine templates and the app interface keep their existing font behavior.
+
+The APK grew from 22.50 MiB to 28.55 MiB. Most of the extra 6.05 MiB comes from the Noto Sans SC font, which covers Chinese place names, project names and custom notes. It works offline without a separate download.
 
 | Task | Where to start |
 |---|---|
@@ -190,3 +192,5 @@ Defaults to `DCIM/Camera/` with the `engCamera_` prefix plus the current project
 ## License
 
 [MIT](LICENSE)
+
+The bundled Noto Sans SC fonts are distributed under the [SIL Open Font License 1.1](app/src/main/assets/fonts/OFL-NotoSansSC.txt).

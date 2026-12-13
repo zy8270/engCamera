@@ -142,6 +142,7 @@ object BottomMarks {
         pill: String = "",
         badgeScale: Float = 1f,
         badgeEnabled: Boolean = true,
+        fixedBold: Typeface? = null,
     ): Float {
         val hasCode = !code.isNullOrBlank()
         val hasBadge = badgeEnabled
@@ -175,15 +176,20 @@ object BottomMarks {
             anchorY = bottom
         }
 
+        // 同一把画笔负责字高、避让和最终绘制。非目标模板保留原画笔和角标。
+        val codePaint = AntiCounterfeit.stripPaint(w).apply {
+            if (fixedBold != null) typeface = fixedBold
+        }
         val badgeHeight = if (hasBadge) {
             if (badgeImage != null) {
-                drawImageBadge(canvas, anchorX, anchorY, badgeImage, code.orEmpty(), w, badgeScale)
+                drawImageBadge(canvas, anchorX, anchorY, badgeImage, code.orEmpty(), w, badgeScale, codePaint)
             } else {
-                drawDefaultBadge(canvas, anchorX, anchorY, code.orEmpty(), w, line1, line2, pill)
+                drawDefaultBadge(canvas, anchorX, anchorY, code.orEmpty(), w, line1, line2, pill,
+                    fixedBold ?: badgeFont(), codePaint)
             }
         } else 0f
         if (hasCode) {
-            drawCode(canvas, anchorX, anchorY, code!!, w)
+            drawCode(canvas, anchorX, anchorY, code!!, codePaint)
         }
         canvas.restore()
         // 仅导航码的避让距离使用固定行高。品牌与防伪文字仍按实测墨迹绘制。
@@ -215,12 +221,12 @@ object BottomMarks {
      * 只靠字号撑满会让字过大；只靠字距又显松散。固定一个小字距（[L1_SPACING]）
      * 再解字号，得到的字号（≈67px）与参考图完全吻合。
      */
-    private fun fitLine1Size(text: String, targetW: Float, canvasW: Float): Float {
+    private fun fitLine1Size(text: String, targetW: Float, canvasW: Float, font: Typeface): Float {
         val n = text.length
         if (n < 1) return 0f
         val p = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 100f
-            typeface = badgeFont()
+            typeface = font
             letterSpacing = 0f
         }
         val naturalAt100 = p.measureText(text)
@@ -248,6 +254,8 @@ object BottomMarks {
         line1: String,
         line2: String,
         pill: String,
+        font: Typeface,
+        codePaint: Paint,
     ): Float {
         val targetW = w * BADGE_W_RATIO
         // 空串回退默认文案（用户在编辑器里清空 = 用默认）
@@ -256,19 +264,19 @@ object BottomMarks {
         val pillText = pill.ifBlank { DEFAULT_PILL }
 
         // ---- L1：字号按「加固定小字距正好撑满 targetW」反解（比 L2 大，满足"放大"要求）----
-        val l1Size = fitLine1Size(text1, targetW, w)
-        val p1 = textPaint(l1Size, w).apply { letterSpacing = L1_SPACING }
+        val l1Size = fitLine1Size(text1, targetW, w, font)
+        val p1 = textPaint(l1Size, w, font).apply { letterSpacing = L1_SPACING }
 
         // ---- L2：字号反推，使「第二行 + 间距 + 药丸」正好等于 targetW ----
         // 药丸内字与块高都按 L2 字号成比例 → 整式对 L2 字号线性，一次求解
         val probe = 100f
         val p2Probe = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = probe
-            typeface = badgeFont()
+            typeface = font
         }
         val pillTextProbe = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = probe * PILL_TEXT_PER_L2
-            typeface = badgeFont()
+            typeface = font
         }
         val pillHPprobe = probe * PILL_H_PER_TEXT
         // 除固定间距外，其余各项都与 L2 字号成正比 → 整式对字号线性，一次求解即可
@@ -283,12 +291,11 @@ object BottomMarks {
         val pillH = l2Size * PILL_H_PER_TEXT
         val pillPad = pillH * PILL_PAD_PER_H
 
-        val p2 = textPaint(l2Size, w)
-        val pillTextPaint = textPaint(pillSize, w)
+        val p2 = textPaint(l2Size, w, font)
+        val pillTextPaint = textPaint(pillSize, w, font)
 
         // ---- 自下而上算三层的 y（全部按墨迹边界）----
         // 防伪行基线就在 bottom，其墨顶 = bottom - 墨迹高（用真实码量，别用空串）
-        val codePaint = AntiCounterfeit.stripPaint(w)
         val codeInkTop = if (code.isNotBlank()) {
             bottom - inkHeight(codePaint, AntiCounterfeit.stripText(code))
         } else {
@@ -347,6 +354,7 @@ object BottomMarks {
         code: String,
         w: Float,
         scaleFactor: Float,
+        codePaint: Paint,
     ): Float {
         val maxW = w * IMAGE_MAX_W_RATIO * scaleFactor
         // 高度上限也按宽算（见 IMAGE_MAX_H_PER_W 注释）：预览框形状不同也保持一致
@@ -356,7 +364,7 @@ object BottomMarks {
         val ih = bmp.height * scale
         // 与默认角标同一套「给防伪行让位」规则
         val codeInkTop = if (code.isNotBlank()) {
-            bottom - inkHeight(AntiCounterfeit.stripPaint(w), AntiCounterfeit.stripText(code))
+            bottom - inkHeight(codePaint, AntiCounterfeit.stripText(code))
         } else {
             bottom
         }
@@ -370,8 +378,7 @@ object BottomMarks {
     }
 
     /** 画防伪码行（沿用 AntiCounterfeit 的画笔与文案，保证与旧版完全一致） */
-    private fun drawCode(canvas: Canvas, right: Float, bottom: Float, code: String, w: Float) {
-        val paint = AntiCounterfeit.stripPaint(w)
+    private fun drawCode(canvas: Canvas, right: Float, bottom: Float, code: String, paint: Paint) {
         val text = AntiCounterfeit.stripText(code)
         canvas.drawText(text, right - paint.measureText(text), bottom, paint)
     }
@@ -413,11 +420,11 @@ object BottomMarks {
      * 白字 + 轻阴影（与防伪条同一套参数，整块观感统一）。
      * 返回 TextPaint：L1 需要 letterSpacing 撑满行宽，那是 TextPaint 才有的属性。
      */
-    private fun textPaint(size: Float, canvasW: Float): android.text.TextPaint =
+    private fun textPaint(size: Float, canvasW: Float, font: Typeface): android.text.TextPaint =
         android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFFFFFFF.toInt()
             textSize = size
-            typeface = badgeFont()
+            typeface = font
             setShadowLayer(canvasW * 0.004f, canvasW * 0.001f, canvasW * 0.0015f, 0x99000000.toInt())
         }
 

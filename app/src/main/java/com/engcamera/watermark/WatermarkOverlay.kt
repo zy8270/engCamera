@@ -185,10 +185,11 @@ fun WatermarkOverlay(
         }
         // 不将每秒刷新时间、锚点拖动纳入二维码的键；只为当前链接预热。
         val stamp = remember(state.fields, dynamic.navigationFix) { state.navigationStamp(dynamic) }
-        val prepared by androidx.compose.runtime.produceState<NavigationStamp?>(null, stamp) {
+        val fixedFonts = TemplateFonts.enabled(state.style.layout)
+        val prepared by androidx.compose.runtime.produceState<NavigationStamp?>(null, stamp, fixedFonts) {
             val current = stamp ?: return@produceState
             withContext(kotlinx.coroutines.Dispatchers.Default) {
-                NavigationQrRenderer.prepare(current.url, current.style)
+                NavigationQrRenderer.prepare(current.url, current.style, fixedFonts)
             }
             value = current
         }

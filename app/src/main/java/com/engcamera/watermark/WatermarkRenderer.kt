@@ -44,56 +44,8 @@ private const val DEFAULT_PATROL_TITLE = "执勤巡逻"
  */
 object WatermarkRenderer {
 
-    /** 巡逻模板大号时间字体 Bahnschrift SemiBold（DIN 系数字，用户拍板 2026-11-07；
-     *  v276 静态 SemiBold 子集（wght=600 实例化，仅数字+冒号 3KB）。
-     *  【不可对 Bahnschrift 用 fakeBold】：可变字体加 fakeBold 会换更宽的粗体实例渲染，
-     *  measureText 却按 Regular 度量——动态拉伸全乱（实测渲染比度量宽 22%） */
-    @Volatile private var patrolTimeFont: Typeface? = null
-
-    /** 巡逻黄块标题的 CJK 粗体（v0.6.51）：标题改成可编辑字段后，原「执勤巡逻」四字子集
-     *  （noto_sc_bold.ttf）装不下用户输入的字，改用右下角角标那份 GB2312 全集粗体。
-     *  两份字体是同源 NotoSansSC-VF 实例化到 wght=700，四字字形轮廓/步进逐点一致——
-     *  默认文案渲染与升级前逐像素相同。 */
-    @Volatile private var patrolTitleBoldFont: Typeface? = null
-
-    /**
-     * 「今日·打卡2」的 CJK 半粗体（v0.6.62，用户需求 2026-12-08「文字字体要高仿」）：
-     * NotoSansSC-VF 实例化到 wght=600 的 GB2312 全集子集。
-     * 参考图正文字重介于 Regular 与 Bold 之间——用系统 DEFAULT_BOLD 会明显偏重，
-     * 用默认 Regular 又偏细；实测参考图「时」的墨迹覆盖率 0.434，wght=600 恰好一致。
-     */
-    @Volatile private var semiBoldCjkFont: Typeface? = null
-
-    /**
-     * 「今日·打卡2」数字行（时间/经纬度）用的拉丁字体：Noto wght=500（v0.6.62）。
-     * 参考图的数字比 CJK 细一档（同一份 CJK 半粗体渲染数字会显得脏），
-     * 且形态是 Noto/Arial 一系的等宽感几何无衬线，不是 Bahnschrift 那种 DIN 窄体。
-     */
-    @Volatile private var latinMediumFont: Typeface? = null
-
     fun ensureFonts(context: android.content.Context) {
-        if (patrolTimeFont == null) {
-            patrolTimeFont = runCatching {
-                Typeface.createFromAsset(context.assets, "fonts/bahnschrift_semi.ttf")
-            }.getOrNull()
-        }
-        if (patrolTitleBoldFont == null) {
-            patrolTitleBoldFont = runCatching {
-                // v0.6.51：改用 GB2312 全集粗体（标题可编辑，四字子集装不下用户输入）
-                Typeface.createFromAsset(context.assets, "fonts/noto_sc_badge.ttf")
-            }.getOrNull()
-        }
-        if (semiBoldCjkFont == null) {
-            semiBoldCjkFont = runCatching {
-                Typeface.createFromAsset(context.assets, "fonts/noto_sc_semibold.ttf")
-            }.getOrNull()
-        }
-        if (latinMediumFont == null) {
-            latinMediumFont = runCatching {
-                Typeface.createFromAsset(context.assets, "fonts/noto_latin_medium.ttf")
-            }.getOrNull()
-        }
-        // 右下角品牌角标的 CJK 粗体（v0.6.31）：与巡逻标题共用同一份 GB2312 全集字体
+        TemplateFonts.load(context.assets)
         com.engcamera.util.BottomMarks.ensureFonts(context)
     }
 
@@ -818,9 +770,10 @@ object WatermarkRenderer {
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = style.titleTextColor.toInt()
             textSize = w * 0.0323f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.title
         }
         val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = TemplateFonts.body
             color = style.bodyTextColor.toInt()
             textSize = w * 0.026f
         }
@@ -922,19 +875,24 @@ object WatermarkRenderer {
         val style = state.style
         val w = canvasWidth.coerceAtLeast(1).toFloat()
         val leftPad = w * 0.011f
+        val parts = timePartsOf(state, dynamic)
+        val timeText = parts?.hm ?: timeRawOf(state, dynamic)
         val timePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = style.bodyTextColor.toInt()
             textSize = w * 0.096f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.time(timeText)
             textShadow(w)
         }
         val datePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = style.bodyTextColor.toInt()
             textSize = w * 0.0365f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.emphasis
             textShadow(w)
         }
+        // 只有数字日期使用时钟字形。星期、天气和行距仍由中文画笔负责。
+        val dateDigits = TextPaint(datePaint).apply { typeface = TemplateFonts.clock }
         val addrPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = TemplateFonts.body
             color = style.bodyTextColor.toInt()
             textSize = w * 0.0323f
             textShadow(w)
@@ -942,18 +900,17 @@ object WatermarkRenderer {
         val notePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = style.bodyTextColor.toInt()
             textSize = w * 0.0345f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.emphasis
             textShadow(w)
         }
         // 盾牌验证行文字画笔：与「今日·打卡1」完全同款（v0.6.42 用户需求「样式复刻打卡1」）——
         // 正文色的 75% 透明 + 同倍率文字阴影
         val verifyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = TemplateFonts.body
             color = (((0xBFL shl 24) or (style.bodyTextColor and 0x00FFFFFFL))).toInt()
             textSize = w * 0.030f
             textShadow(w)
         }
-        val parts = timePartsOf(state, dynamic)
-        val timeText = parts?.hm ?: timeRawOf(state, dynamic)
         val timeW = timePaint.measureText(timeText).coerceAtLeast(1f)
         val timeSpacing = timePaint.fontSpacing
         // 右列（日期/星期）：实测条高 168 ≈ 日期+星期两行盒高，行盒间隙 17；
@@ -969,7 +926,7 @@ object WatermarkRenderer {
         val hasCol = dateText != null
         val colGap = w * 0.009f
         val colSpacing = datePaint.fontSpacing
-        val dateW = if (hasCol) datePaint.measureText(dateText!!) else 0f
+        val dateW = if (hasCol) dateDigits.measureText(dateText!!) else 0f
         val weekW = if (weekdayText != null) datePaint.measureText(weekdayText) else 0f
         val colW = maxOf(dateW, weekW)
         val colH = if (hasCol) colSpacing * 2 + colGap else 0f
@@ -1050,7 +1007,7 @@ object WatermarkRenderer {
             val colX = barX + barW + gapBarDate
             val colTop = row1Center - colH / 2f
             val dateFm = datePaint.fontMetrics
-            canvas.drawText(dateText!!, colX, colTop - dateFm.ascent, datePaint)
+            canvas.drawText(dateText!!, colX, colTop - dateFm.ascent, dateDigits)
             if (weekdayText != null) {
                 canvas.drawText(weekdayText, colX, colTop + colSpacing + colGap - dateFm.ascent, datePaint)
             }
@@ -1113,7 +1070,7 @@ object WatermarkRenderer {
         val timePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = timeBlue
             textSize = w * 0.042f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.emphasis
             // 外发光（用户反馈 2026-10-31）：偏移 0 的浅蓝光晕；蓝→黑渐变在绘制处按文字盒再挂 shader
             setShadowLayer(w * 0.012f, 0f, 0f, 0x7A82B4F0.toInt())
         }
@@ -1121,20 +1078,22 @@ object WatermarkRenderer {
         val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFF202328.toInt()
             textSize = w * 0.030f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.title
         }
         val groupPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = white
             textSize = w * 0.0325f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.emphasis
             textShadow(w)
         }
         // 字段行无阴影（用户反馈 2026-10-31：参考图整体是干净的透白渐变底，无阴影）
         val cardPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = TemplateFonts.body
             color = white
             textSize = w * 0.030f
         }
         val verifyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = TemplateFonts.body
             color = (((0xBFL shl 24) or (style.bodyTextColor and 0x00FFFFFFL))).toInt()
             textSize = w * 0.030f
             textShadow(w)
@@ -1227,7 +1186,8 @@ object WatermarkRenderer {
         val gapCardVerify = w * 0.016f
         val contentW = maxOf(
             headerW,
-            if (locLayout != null) textX + locLayout.width else textX + groupPaint.measureText(dateText),
+            // 日期、天气可能比地址更宽，取两行的最大宽度，保持两行原来的起点和基线。
+            textX + maxOf(locLayout?.width?.toFloat() ?: 0f, groupPaint.measureText(dateText).coerceAtMost(w)),
             fieldCardW,
             verifyW,
         )
@@ -1377,7 +1337,7 @@ object WatermarkRenderer {
      * - 无卡片、无徽标、无阴影底——只有白字 + 文字投影 + 一根竖条
      * - 经纬度**独立成行**（模板默认 `showLatLng=true`，用户在「地址选项」里关掉则整行不画）；
      *   地址串里的坐标段同时抑制掉，避免同一张图出现两遍
-     * - 字体：CJK 走 wght=600 子集、数字走 wght=500（见 ensureFonts 注释）
+     * - 字体：CJK 走 wght=600 子集、数字走 wght=500（见 TemplateFonts）
      * - 地址层级之间用「 · 」（`style.addressDotSep`），市+区并成一个地名组
      *
      * 所有尺寸都按画面宽 `w` 的比例算，与预览/成片同一口径。
@@ -1385,8 +1345,8 @@ object WatermarkRenderer {
     private fun renderTodayClock2(state: WatermarkState, canvasWidth: Int, dynamic: DynamicValues): Block {
         val style = state.style
         val w = canvasWidth.coerceAtLeast(1).toFloat()
-        val cjk = semiBoldCjkFont ?: Typeface.DEFAULT_BOLD
-        val latin = latinMediumFont ?: Typeface.DEFAULT
+        val cjk = TemplateFonts.emphasis
+        val latin = TemplateFonts.latin
         val white = style.bodyTextColor.toInt()
 
         // ---- 度量（全部由参考图 960px 宽逐项反解，见 imgcache/_analysis/sim2.py）----
@@ -1663,9 +1623,10 @@ object WatermarkRenderer {
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = style.titleTextColor.toInt()
             textSize = w * 0.0339f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.title
         }
         val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = TemplateFonts.body
             color = style.bodyTextColor.toInt()
             textSize = w * 0.0325f
             if (!lightBody) textShadow(w, alpha = 0x66)
@@ -1881,26 +1842,28 @@ object WatermarkRenderer {
         val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = white
             textSize = w * 0.030f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.title
             textShadow(w)
         }
         val timePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accent
             textSize = w * 0.039f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.emphasis
         }
         val datePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = white
             textSize = w * 0.0344f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.emphasis
             textShadow(w)
         }
         val addrPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = TemplateFonts.body
             color = white
             textSize = w * 0.0323f
             textShadow(w)
         }
         val verifyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = TemplateFonts.body
             color = (((0xBFL shl 24) or (style.bodyTextColor and 0x00FFFFFFL))).toInt()
             textSize = w * 0.030f
             textShadow(w)
@@ -2100,29 +2063,30 @@ object WatermarkRenderer {
             textSize = titleSize
             textScaleX = 0.885f
             // Noto Sans SC Bold 子集（v269）：CJK 无真粗体回退细体的根治
-            typeface = patrolTitleBoldFont ?: Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.title
         }
         val headPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = white
             textSize = headSize
             textScaleX = 0.821f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.title
         }
         val timePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = white
             textSize = timeSize
             // scaleX 占位——常量块后按 v271 几何（黄框左缘→逻右缘）动态解出
             textScaleX = 0.97f
-            // Bahnschrift SemiBold 静态子集（v276）：真字重替代 fakeBold（见字体字段注释）
-            typeface = patrolTimeFont ?: Typeface.DEFAULT_BOLD
+            // Bahnschrift SemiBold 静态子集（v276）：真字重替代 fakeBold（按同一字体量宽和绘制）
+            typeface = TemplateFonts.time(timeText, patrol = true)
         }
         val datePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = white
             textSize = dateSize
             textScaleX = 0.920f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = TemplateFonts.emphasis
         }
         val addrPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = TemplateFonts.body
             color = white
             textSize = addrSize
             textScaleX = 0.820f
@@ -3108,6 +3072,7 @@ object WatermarkRenderer {
             com.engcamera.util.BrandBadgeImage.current(state.brandBadgeFile)
         } else null,
     ): Float {
+        val fixedFonts = TemplateFonts.enabled(state.style.layout)
         val inset = if (state.marksEnabled) {
             com.engcamera.util.BottomMarks.drawBottomCorner(
                 canvas, canvasW, canvasH,
@@ -3119,10 +3084,11 @@ object WatermarkRenderer {
                 pill = state.brandBadgePill,
                 badgeScale = state.brandBadgeScale,
                 badgeEnabled = state.brandBadge,
+                fixedBold = if (fixedFonts) TemplateFonts.title else null,
             )
         } else 0f
         if (stamp != null) {
-            NavigationQrRenderer.draw(canvas, canvasW, canvasH, stamp.url, stamp.position, roll, inset, stamp.style)
+            NavigationQrRenderer.draw(canvas, canvasW, canvasH, stamp.url, stamp.position, roll, inset, stamp.style, fixedFonts)
         }
         return inset
     }

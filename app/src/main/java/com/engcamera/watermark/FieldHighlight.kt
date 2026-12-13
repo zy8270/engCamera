@@ -163,6 +163,12 @@ object FieldHighlight {
     ): TextPaint {
         val base = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
             color = style.bodyTextColor.toInt()
+            if (TemplateFonts.enabled(style.layout)) {
+                typeface = when (style.layout) {
+                    "TODAY_CLOCK", "TODAY_CLOCK2" -> TemplateFonts.emphasis
+                    else -> TemplateFonts.body
+                }
+            }
             textSize = textSizePx
         }
         return apply(
@@ -189,7 +195,11 @@ object FieldHighlight {
         out.textSize = base.textSize * scale
         if (p.letterSpacing != 0f) out.letterSpacing = p.letterSpacing
         if (p.bold) {
-            out.typeface = Typeface.create(base.typeface ?: Typeface.DEFAULT, Typeface.BOLD)
+            out.typeface = if (TemplateFonts.enabled(style.layout)) {
+                TemplateFonts.title
+            } else {
+                Typeface.create(base.typeface ?: Typeface.DEFAULT, Typeface.BOLD)
+            }
         }
         val intensity = if (glowOverride >= 0f) glowOverride.coerceIn(0f, 2f) else 1f
         val glowColor = if (colorOverride != 0L) colorOverride else p.glowColor

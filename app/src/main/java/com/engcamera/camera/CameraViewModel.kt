@@ -34,6 +34,7 @@ import com.engcamera.sensor.GravitySensor
 import com.engcamera.util.MediaSaver
 import com.engcamera.util.AntiCounterfeit
 import com.engcamera.watermark.NavigationQrRenderer
+import com.engcamera.watermark.TemplateFonts
 import com.engcamera.util.VideoWatermarker
 import com.engcamera.watermark.CollageRenderer
 import com.engcamera.watermark.WatermarkRenderer
@@ -2049,7 +2050,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             val inset = if (stamp.position == 8) {
                 WatermarkRenderer.drawFrameMarks(Canvas(), w, h, state, AntiCounterfeit.PLACEHOLDER, null)
             } else 0f
-            val patch = NavigationQrRenderer.fingerprintOverlay(pristine, stamp.url, stamp.position, inset, stamp.style)
+            val patch = NavigationQrRenderer.fingerprintOverlay(
+                pristine, stamp.url, stamp.position, inset, stamp.style,
+                fixedFonts = TemplateFonts.enabled(state.style.layout),
+            )
             try {
                 AntiCounterfeit.compute(pristine, patch)
             } finally {
