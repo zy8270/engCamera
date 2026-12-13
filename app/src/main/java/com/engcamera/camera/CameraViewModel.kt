@@ -1454,7 +1454,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     // ---------- 模式（切换会重绑用例） ----------
     fun setVideoMode(video: Boolean) {
         val st = _ui.value
-        if (st.recording) return
+        if (st.recording || st.capturing || st.collageCapturing) return
         // 拼图模式不支持录像（用户需求 2026-11-09）：模式胶囊已被替换，这里兜底拦死
         if (video && st.collageMode) return
         // 点拍照/录像按钮同时退出添加水印模式（用户用它们切回相机）
@@ -2050,17 +2050,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
      */
     fun startRecording(withAudio: Boolean, quick: Boolean) {
         val st = _ui.value
-        if (st.recording || st.capturing) return
+        if (!st.canChangeFrameRatio || st.collageMode || cameraPaused) return
         val e = engine
         if (e == null) {
             _ui.update { it.copy(toast = I18n.t("相机未就绪")) }
             return
         }
         if (quick && !st.videoMode) {
-            // 快捷录像：先切模式重绑，再开始
-            _ui.update { it.copy(videoMode = true) }
-            rebind?.invoke()
+            setVideoMode(true)
         }
+        // 当前镜头可能不支持录像，绑定失败时已经切回拍照。
+        if (!_ui.value.videoMode) return
         val file = File(context.cacheDir, "video_${System.currentTimeMillis()}.mp4")
         pendingVideoFile = file
         val startAt = System.currentTimeMillis()
@@ -2221,6 +2221,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
 
     /** 进入拼图模式：强制拍照模式（不录像），清空上次残留 */
     fun enterCollage() {
+        val st = _ui.value
+        if (st.recording || st.capturing || st.collageCapturing) return
         viewModelScope.launch(Dispatchers.IO) { clearCollageDir() }
         collageSeq = 0L
         setVideoMode(false)

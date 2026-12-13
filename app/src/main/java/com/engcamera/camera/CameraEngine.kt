@@ -11,6 +11,7 @@ import android.util.Log
 import android.util.Rational
 import android.util.Size
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
@@ -21,6 +22,7 @@ import androidx.camera.core.CameraInfo
 import androidx.camera.core.ZoomState
 import androidx.camera.core.MeteringPointFactory
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ViewPort
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -49,8 +51,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 相机引擎：预览/拍照/录像/扫码常绑 + ViewPort 统一比例，
- * 录像与预览比例一致；全量绑定失败时逐级回退。
+ * 拍照与录像分开绑定，标准照片保留独立的 4:3 取景范围。
  * 拍照水印走 Bitmap 烧录；录像水印由 VideoWatermarker 录后转码烧录。
  */
 class CameraEngine(
@@ -103,7 +104,7 @@ class CameraEngine(
         videoCapture?.targetRotation = rotation
     }
 
-    /** 变更后由 ViewModel 触发重绑，菜单显示值和 ViewPort 共用同一份比例。 */
+    /** 变更后由 ViewModel 触发重绑，菜单、预览和输出共用同一份比例。 */
     var frameRatio: FrameRatio = FrameRatio.STANDARD
 
     data class VideoQuality(
@@ -215,7 +216,7 @@ class CameraEngine(
         }
         val current = imageCapture?.resolutionInfo
         return picked.map { s ->
-            // 多个用例共用传感器时，可用视野还可能受录像流限制。无 ViewPort 的
+            // 优先显示实际协商的照片尺寸。无 ViewPort 的
             // 回退路径可能上报竖屏目标裁切框，此时用横向传感器尺寸重新估算。
             val crop = current?.takeIf { it.resolution == s }?.cropRect
                 ?.takeIf { it.width() >= it.height() }
@@ -461,117 +462,116 @@ class CameraEngine(
             .build()
     }
 
-    private fun resolution4x3(): ResolutionSelector =
+    private fun resolution4x3(nativeOnly: Boolean, quality: PhotoQuality? = null): ResolutionSelector =
         ResolutionSelector.Builder()
-            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-            .build()
-
-    /**
-     * 绑定用例：预览+拍照+录像+扫码常绑，切换模式不重绑。
-     * 用明确的取景比例创建 ViewPort，统一居中裁剪所有流，
-     * 保证录像/拍照与预览所见比例一致。
-     * 绑定参数（前后摄/焦段/画质/比例/显示方向）未变时跳过（防止快速重绑导致预览白屏）。
-     * 全量绑失败逐级回退：去扫码 → 去录像 → 去 ViewPort，保证相机始终可用。
-     */
-    @SuppressLint("RestrictedApi")
-    fun bind(previewView: PreviewView, analyzer: ImageAnalysis.Analyzer?, force: Boolean = false) {
-        val p = provider ?: return
-        val ratio = frameRatio
-        // Activity 锁竖屏，ViewPort 的比例属于显示坐标系。不能跟随重力旋转，也不依赖
-        // PreviewView 的测量时机，否则切换比例的首帧可能仍按上次布局（或零尺寸）绑定。
-        val displayRotation = previewView.display?.rotation ?: android.view.Surface.ROTATION_0
-        val viewportRatio = Rational(ratio.portraitWidth, ratio.portraitHeight)
-        val bindKey = "$frontCamera|$selectedLensId|${videoQuality.quality}|${photoQuality?.preferenceKey}|$ratio|$displayRotation|${analyzer != null}"
-        if (!force && bindKey == lastBindKey && camera != null) return
-        lastBindKey = bindKey
-        meteringFactory = previewView.meteringPointFactory
-
-        val preview = Preview.Builder().setResolutionSelector(resolution4x3()).build()
-        preview.setSurfaceProvider(previewView.surfaceProvider)
-
-        // 照片画质档：选档时用分辨率策略就近匹配（仍限 4:3），默认不限制挑最大
-        val photoSelector = ResolutionSelector.Builder()
-            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .setAspectRatioStrategy(
+                if (nativeOnly) AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_NONE)
+                else AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY,
+            )
             .apply {
-                photoQuality?.let {
+                if (quality != null) {
                     setResolutionStrategy(
                         ResolutionStrategy(
-                            Size(it.width, it.height),
+                            Size(quality.width, quality.height),
                             ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
                         ),
                     )
                 }
             }
             .build()
-        val capture = ImageCapture.Builder()
-            .setResolutionSelector(photoSelector)
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-            .build()
-        capture.targetRotation = targetRotation
 
-        val recorder = Recorder.Builder()
-            .setQualitySelector(
-                QualitySelector.from(
-                    qualityConst(videoQuality),
-                    FallbackStrategy.lowerQualityOrHigherThan(Quality.SD),
-                ),
-            )
-            .build()
-        val video = VideoCapture.withOutput(recorder)
-        video.targetRotation = targetRotation
+    private fun createVideo(native4x3: Boolean): VideoCapture<Recorder> {
+        val quality = qualityConst(videoQuality)
+        val recorder = Recorder.Builder().apply {
+            if (native4x3) {
+                // 优先同档 4:3；不能为了满足比例静默降到低清档。
+                setQualitySelector(QualitySelector.from(quality))
+                setAspectRatio(AspectRatio.RATIO_4_3)
+            } else {
+                setQualitySelector(QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
+            }
+        }.build()
+        return VideoCapture.withOutput(recorder).also { it.targetRotation = targetRotation }
+    }
 
-        val analysis = analyzer?.let { a ->
-            val exec = analysisExecutor
-                ?: Executors.newSingleThreadExecutor().also { analysisExecutor = it }
-            ImageAnalysis.Builder()
-                .setResolutionSelector(resolution4x3())
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .build()
-                .also { it.setAnalyzer(exec, a) }
-        }
+    /** 模式切换时重新协商输出；同一会话的重复请求仍可去重。 */
+    @SuppressLint("RestrictedApi")
+    fun bind(
+        previewView: PreviewView,
+        videoMode: Boolean,
+        analyzer: ImageAnalysis.Analyzer?,
+        force: Boolean = false,
+    ): Boolean {
+        val p = provider ?: return false
+        val ratio = frameRatio
+        val displayRotation = previewView.display?.rotation ?: android.view.Surface.ROTATION_0
+        val viewportRatio = Rational(ratio.portraitWidth, ratio.portraitHeight)
+        val scan = !videoMode && analyzer != null
+        val output = if (videoMode) videoQuality.preferenceKey else "photo:${photoQuality?.preferenceKey}"
+        val bindKey = "$frontCamera|$selectedLensId|$output|$ratio|$displayRotation|$scan"
+        if (!force && bindKey == lastBindKey && camera != null) return true
+        meteringFactory = previewView.meteringPointFactory
 
-        // 只有机型不支持 ViewPort 时才会用到这个独立照片裁切。CameraX 后续会在
-        // targetRotation 变化时自动对调宽高，快门、连拍、原片都走同一处裁切。
-        capture.setCropAspectRatio(
-            if (targetRotation % 2 == displayRotation % 2) viewportRatio
-            else Rational(ratio.portraitHeight, ratio.portraitWidth),
-        )
-
-        fun attempt(withVideo: Boolean, withAnalysis: Boolean, withViewport: Boolean): Camera? =
-            if (withAnalysis && analysis == null) null else try {
+        fun attempt(plan: CameraStreamPlan): Camera? {
+            var analysis: ImageAnalysis? = null
+            return try {
                 p.unbindAll()
-                val group = androidx.camera.core.UseCaseGroup.Builder()
-                    .addUseCase(preview)
-                    .addUseCase(capture)
-                if (withVideo) group.addUseCase(video)
-                if (withAnalysis) analysis?.let(group::addUseCase)
-                if (withViewport) {
+                val preview = Preview.Builder().setResolutionSelector(resolution4x3(plan.native4x3)).build()
+                preview.setSurfaceProvider(previewView.surfaceProvider)
+                val group = UseCaseGroup.Builder().addUseCase(preview)
+                val capture = if (plan.video) null else ImageCapture.Builder()
+                    .setResolutionSelector(resolution4x3(plan.native4x3, photoQuality))
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .build().also {
+                        it.targetRotation = targetRotation
+                        group.addUseCase(it)
+                    }
+                val video = if (plan.video) createVideo(plan.native4x3).also(group::addUseCase) else null
+                if (plan.analysis && analyzer != null) {
+                    val exec = analysisExecutor
+                        ?: Executors.newSingleThreadExecutor().also { analysisExecutor = it }
+                    analysis = ImageAnalysis.Builder()
+                        .setResolutionSelector(resolution4x3(nativeOnly = false))
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                    analysis.setAnalyzer(exec, analyzer)
+                    group.addUseCase(analysis)
+                }
+                if (plan.sharedViewport) {
+                    // ViewPort 使用锁定的显示方向，成片旋转独立跟随持机方向。
                     group.setViewPort(
                         ViewPort.Builder(viewportRatio, displayRotation)
                             .setScaleType(ViewPort.FILL_CENTER)
                             .build(),
                     )
                 }
-                p.bindToLifecycle(lifecycleOwner, selector(), group.build()).also {
-                    imageCapture = capture
-                    videoCapture = video.takeIf { withVideo }
+                val bound = p.bindToLifecycle(lifecycleOwner, selector(), group.build())
+                if (capture != null && !plan.sharedViewport) {
+                    val buffer = capture.resolutionInfo?.resolution
+                    if (buffer == null || !ratio.matchesBuffer(buffer.width, buffer.height)) {
+                        // 只处理非目标比例的源。此后 CameraX 会随 targetRotation 自动对调宽高。
+                        capture.setCropAspectRatio(
+                            if (targetRotation % 2 == displayRotation % 2) viewportRatio
+                            else Rational(ratio.portraitHeight, ratio.portraitWidth),
+                        )
+                    }
                 }
-            } catch (t: Throwable) {
-                Log.w(TAG, "bind failed (video=$withVideo, analysis=$withAnalysis, viewport=$withViewport)", t)
+                imageCapture = capture
+                videoCapture = video
+                bound
+            } catch (e: Exception) {
+                analysis?.clearAnalyzer()
+                Log.w(TAG, "bind failed ($plan)", e)
                 null
             }
+        }
 
         imageCapture = null
         videoCapture = null
-        camera = attempt(withVideo = true, withAnalysis = true, withViewport = true)
-            ?: attempt(withVideo = true, withAnalysis = false, withViewport = true)
-            ?: attempt(withVideo = false, withAnalysis = true, withViewport = true)
-            ?: attempt(withVideo = false, withAnalysis = false, withViewport = true)
-            ?: attempt(withVideo = false, withAnalysis = true, withViewport = false)
-            ?: attempt(withVideo = false, withAnalysis = false, withViewport = false)
-        // 必须放在回退链之外：observeZoom 返回 Unit（非 null），插在 elvis 链里会让
-        // 后面所有回退分支变成死代码（首绑失败直接没有相机）
+        camera = cameraStreamPlans(ratio, videoMode, scan).firstNotNullOfOrNull(::attempt)
+        lastBindKey = if (camera != null) bindKey else null
         observeZoom()
+        return camera != null
     }
 
     fun setFlashMode(mode: Int) {

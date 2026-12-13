@@ -16,7 +16,7 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.64 · 354** · `engCamera-v0.6.64-354.apk` · [User guide in Chinese](https://zy8270.github.io/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.64 · 355** · `engCamera-v0.6.64-355.apk` · [User guide in Chinese](https://zy8270.github.io/wiki/start) · [Version history in Chinese](交付说明.md)
 
 ## Using v0.6.64
 
@@ -128,7 +128,7 @@ Downloads and update checks need internet access. Recognition runs on the device
 | Item | Choice |
 |---|---|
 | Language / UI | Kotlin + Jetpack Compose (Material3; system / light / dark themes) |
-| Camera | CameraX 1.6.2 with a shared ViewPort and device-dependent combinations of preview, capture, video and optional frame analysis |
+| Camera | CameraX 1.6.2 with separate photo and video sessions. Standard photos prefer native 4:3 streams and keep their field of view independent of video and barcode analysis |
 | Offline scanning | Compatible CatScan app, using preview luminance data when enabled |
 | Video watermark | Media3 Transformer 1.11.1 (post-record transcode burn-in) |
 | Web templates | Off-screen WebView (pool + LRU cache + disk thumbnails) |

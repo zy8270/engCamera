@@ -646,8 +646,16 @@ fun CameraScreen(
                     // 布局监听/模式切换）都不许把相机打开；恢复走 resumeCameraForShooting
                     if (!providerReady || !vm.frameRatioReady || vm.cameraPaused) return
                     val generation = ++bindGeneration
-                    engine.bind(previewView, vm.barcodeAnalyzer(), force = attempt > 0)
-                    vm.onEngineBound()
+                    // 此闭包比单次重组活得久，切模式和长按录像都要读即时状态。
+                    val video = vm.ui.value.videoMode
+                    val bound = engine.bind(previewView, video, vm.barcodeAnalyzer(), force = attempt > 0)
+                    if (!bound && video && vm.ui.value.canChangeFrameRatio) {
+                        // 镜头不支持任何录像组合时恢复拍照会话，避免停留在黑屏的录像页。
+                        vm.showToast(I18n.t("录像启动失败"))
+                        vm.setVideoMode(false)
+                        return
+                    }
+                    if (bound) vm.onEngineBound()
                     var checks = 0
                     fun check() {
                         mainHandler.postDelayed(
@@ -3894,7 +3902,7 @@ private fun BottomBar(
                     }
                     IconButton(
                         onClick = { vm.setVideoMode(false) },
-                        enabled = !ui.recording,
+                        enabled = !ui.recording && !ui.capturing,
                         modifier = Modifier.size(CapsuleHeight)
                             .modeMarker(wide && !ui.videoMode, colors.primary),
                     ) {
@@ -3911,7 +3919,7 @@ private fun BottomBar(
                     }
                     IconButton(
                         onClick = { vm.setVideoMode(true) },
-                        enabled = !ui.recording,
+                        enabled = !ui.recording && !ui.capturing,
                         modifier = Modifier.size(CapsuleHeight)
                             .modeMarker(wide && ui.videoMode, colors.primary),
                     ) {
@@ -4265,6 +4273,12 @@ private fun Shutter(
     // 手势闭包里必须读**最新**的 onClick：倒计时中再按一次要能取消，
     // 而 pointerInput 的 key 不含倒计时状态，闭包会停在按下时的旧值
     val latestOnClick = rememberUpdatedState(onClick)
+    val latestQuickRecord = rememberUpdatedState {
+        if (mode == 0 && !ui.collageMode && !ui.capturing) {
+            quickRecording.value = true
+            startRecordingWithPermission(true)
+        }
+    }
     // 取景时用双环露出取景框；录制中保留红色停止键，确认页保留实心下载键。
     val hollow = ui.widePreview
     val ringTint = when (mode) {
@@ -4282,16 +4296,11 @@ private fun Shutter(
             .clip(CircleShape)
             .background(if (!hollow && (mode == 1 || mode == 2)) Color(0x33FF5252) else Color.Transparent)
             .shutterRing(hollow, ringTint)
-            .pointerInput(ui.videoMode, ui.recording, ui.annotating, ui.confirming, ui.collageMode) {
+            // 长按会切换录像会话，不能让模式变化取消仍在等待松手的手势。
+            .pointerInput(ui.annotating, ui.confirming, ui.collageMode) {
                 detectTapGestures(
                     onTap = { latestOnClick.value() },
-                    onLongPress = {
-                        // 拼图模式禁用长按快捷录像（用户需求 2026-11-09）
-                        if (mode == 0) {
-                            quickRecording.value = true
-                            startRecordingWithPermission(true)
-                        }
-                    },
+                    onLongPress = { latestQuickRecord.value() },
                     onPress = {
                         tryAwaitRelease()
                         if (quickRecording.value) {
