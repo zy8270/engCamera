@@ -134,7 +134,7 @@ object WebTemplateRenderer {
         // 位图固定宽渲染：忽略调用方宽度，预览/成片/缩略图共享同一份缓存
         // （图片水印 v0.6.63 没有文字值，跳过——它不进 HTML）
         val values = FieldType.entries
-            .filter { it != com.engcamera.data.FieldType.IMAGE }
+            .filter { it.isText }
             .joinToString("|") {
                 TemplateHtml.valueOf(it, it.name, state, dynamic)
             }
@@ -142,7 +142,7 @@ object WebTemplateRenderer {
         // 图片水印（v0.6.63）不进 HTML、且拖动图片时 fields 每帧都变——进键会让 WebView
         // 逐帧重渲（卡死），而画面上没有任何变化，所以必须排除
         val flags = state.fields
-            .filter { it.type != com.engcamera.data.FieldType.IMAGE }
+            .filter { it.type.isText }
             .joinToString(",") { it.type.name + if (it.enabled) "1" else "0" }
         // webScale 绝不能进键：位图固定 1440 宽渲染、HTML 不含 webScale，它只是绘制期缩放系数——
         // 进键会让"整体缩放"滑杆每动一格就触发一次完整 WebView 重渲，串行队列被过期任务淹没（v124 修复）

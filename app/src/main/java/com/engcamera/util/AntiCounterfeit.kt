@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
 
 /**
  * 防伪码（v0.6.16，用户需求 2026-11-04）：
- * 从**未经水印/批注**的成片画面算出 14 位「大写字母+数字」码，烧录到图片右下角，
+ * 以未加水印和批注的底图为基准，计入导航二维码覆盖部分，算出 14 位「大写字母+数字」码，烧录到图片右下角，
  * 配合项目根目录 verify_anticounterfeit.py 校验照片是否被改过（报偏差百分比）。
  *
  * 算法（Salt-Fingerprint-14，脚本侧逐行对齐，改动必须两边同步）：
@@ -62,14 +62,32 @@ object AntiCounterfeit {
     /** 开发期逐值比对开关（与脚本 --verbose 对齐用；发版保持 false） */
     private const val DEBUG_VALUES = false
 
+    /**
+     * 只替换导航码所覆盖的采样像素。这样不必复制整张照片，也不修改原图；
+     * 未启用导航码时，采样与既有版本完全一致。校验脚本直接读取成片，无需识别二维码。
+     */
+    internal class Overlay(val bitmap: Bitmap, val left: Int, val top: Int) {
+        fun applyTo(cell: IntArray, x: Int, y: Int, width: Int, height: Int) {
+            val x0 = maxOf(left, x)
+            val y0 = maxOf(top, y)
+            val x1 = minOf(left + bitmap.width, x + width)
+            val y1 = minOf(top + bitmap.height, y + height)
+            if (x1 <= x0 || y1 <= y0) return
+            bitmap.getPixels(
+                cell, (y0 - y) * width + x0 - x, width,
+                x0 - left, y0 - top, x1 - x0, y1 - y0,
+            )
+        }
+    }
+
     /** 按画面内容算 14 位防伪码（src 必须是未经水印/批注的位图） */
-    fun compute(src: Bitmap): String {
-        val levels = levelsOf(src) ?: return PLACEHOLDER
+    internal fun compute(src: Bitmap, overlay: Overlay? = null): String {
+        val levels = levelsOf(src, overlay) ?: return PLACEHOLDER
         return encode(levels)
     }
 
     /** 14 个区域的量化等级（0..31）；位图不可用时返回 null */
-    fun levelsOf(src: Bitmap): IntArray? {
+    internal fun levelsOf(src: Bitmap, overlay: Overlay? = null): IntArray? {
         if (src.isRecycled || src.width < COLS || src.height < ROWS) return null
         val w = src.width
         val h = src.height
@@ -88,6 +106,7 @@ object AntiCounterfeit {
                 val need = cellW * cellH
                 if (buffer.size < need) buffer = IntArray(need)
                 src.getPixels(buffer, 0, cellW, x0, y0, cellW, cellH)
+                overlay?.applyTo(buffer, x0, y0, cellW, cellH)
                 var sum = 0L
                 for (i in 0 until need) {
                     val p = buffer[i]

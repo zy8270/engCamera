@@ -1351,6 +1351,13 @@ fun CameraScreen(
                         ) {
                             com.engcamera.editor.EditorScreen(
                                 embedded = true,
+                                photoValues = when {
+                                    ui.confirming -> ui.confirmDynamic
+                                    ui.annotating -> ui.annotateQueue.getOrNull(ui.annotateIndex)?.let {
+                                        dynamic.copy(navigationFix = it.navigationFix)
+                                    }
+                                    else -> null
+                                },
                                 onBack = {
                                     // 编辑器内部（返回箭头/保存）退出 = 面板滑回左侧
                                     showEditor = false
@@ -3373,7 +3380,7 @@ private fun AnnotateArea(
                 }
                 WatermarkOverlay(
                     state = watermark,
-                    dynamic = dynamic,
+                    dynamic = dynamic.copy(navigationFix = cur.navigationFix),
                     rotationDeg = watermark.rotationDeg,
                     onTap = { },
                     onDrag = { _, _ -> },
@@ -3464,7 +3471,7 @@ private fun AnnotateArea(
             // 落回框内，不压边框（用户反馈 2026-10-17）
             WatermarkOverlay(
                 state = watermark,
-                dynamic = dynamic,
+                dynamic = dynamic.copy(navigationFix = null),
                 rotationDeg = watermark.rotationDeg,
                 onTap = onOpenEditor,
                 onDrag = { dx, dy -> vm.onDragWatermarkLocked(dx, dy) },

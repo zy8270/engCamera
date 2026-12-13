@@ -1,5 +1,7 @@
 package com.engcamera.data
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /** 应用主题模式：跟随系统 / 日间 / 夜间（设置抽屉切换，DataStore 持久化） */
@@ -29,6 +31,10 @@ enum class FieldType {
      * 取景框定位的图片在主水印之上；相对块定位的旧图维持原有层级。
      */
     IMAGE,
+    /** 独立于文字块的导航码，只保存设置，坐标在拍摄时确定。 */
+    NAV_QR;
+
+    val isText: Boolean get() = this != IMAGE && this != NAV_QR
 }
 
 /** 旧图片跟随文字块，点九宫格后改为取景框定位，手动调整时仅记取景框中心坐标。 */
@@ -109,6 +115,14 @@ data class WatermarkField(
      */
     val imageRotation: Float = 0f,
     val imagePosition: ImagePositionMode = ImagePositionMode.BLOCK,
+    /** 照片九宫格，从左上到右下 0..8。默认右上，避开左下文字和右下角标。 */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val navPosition: Int = 2,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @Serializable(with = StoredNavigationQrStyle::class)
+    val navStyle: NavigationQrStyle = NavigationQrStyle(),
 )
 
 /** 水印样式（对应计划书 6.2，颜色为 ARGB Long） */
@@ -354,6 +368,8 @@ data class DynamicValues(
      * 空 = 没有结构化地址，此时位置字段回退 [location] 整串。
      */
     val addressParts: AddressParts = AddressParts(),
+    /** 独立于反查地址缓存的 WGS-84 现场坐标（纬度、经度），随照片快照冻结。 */
+    val navigationFix: Pair<Double, Double>? = null,
 )
 
 /** 默认字段（对应计划书 6.1 + 用户补充：计数；顺序用户拍板 2026-10-13：标题/时间/位置/天气/计数/备注） */
@@ -380,6 +396,7 @@ fun defaultFields(): List<WatermarkField> = listOf(
         value = "",
         deletable = false,
     ),
+    defaultNavigationField(),
     WatermarkField(
         id = "f_weather",
         type = FieldType.WEATHER,

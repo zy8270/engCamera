@@ -14,7 +14,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
@@ -44,12 +43,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight as ForwardArrow
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -66,10 +67,12 @@ import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.LocationOff
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -110,10 +113,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -126,13 +131,18 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.zIndex
@@ -145,6 +155,7 @@ import com.engcamera.data.WatermarkStyle
 import com.engcamera.data.addressKeyLabel
 import com.engcamera.data.assembleAddress
 import com.engcamera.data.assembledLocation
+import com.engcamera.data.navigationPoint
 import com.engcamera.data.parseAddressKeys
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.TemplateBackend
@@ -170,6 +181,8 @@ fun EditorScreen(
     // 背后活着，所以不显示「眼睛」开关（会与主相机绑定互抢），左滑手势也由相机页的
     // 静态父层统一处理（面板自身在平移，局部坐标不可用于算位移）。
     embedded: Boolean = false,
+    // 拍照确认和相册加水印时，即使照片没有坐标也不应该用当前手机位置替代。
+    photoValues: com.engcamera.data.DynamicValues? = null,
 ) {
     val vm: EditorViewModel = viewModel()
     val context = LocalContext.current
@@ -198,7 +211,8 @@ fun EditorScreen(
         }
     }
     val state by vm.state.collectAsState()
-    val dynamic by vm.dynamic.collectAsState()
+    val liveValues by vm.dynamic.collectAsState()
+    val dynamic = if (photoValues == null) liveValues else liveValues.copy(navigationFix = photoValues.navigationFix)
     val rotationDeg by vm.rotationDeg.collectAsState()
     val autoLocation by vm.locationText.collectAsState()
     val weatherText by vm.weatherText.collectAsState()
@@ -435,6 +449,14 @@ fun EditorScreen(
     val listState = rememberLazyListState()
     var draggingId by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
+    val locationField = state.fields.firstOrNull { it.type == FieldType.LOCATION }
+    val hasNavPoint = navigationPoint(locationField, dynamic) != null
+    // 位置与二维码是一组。无位置字段的导入模板仍保留独立的二维码入口。
+    val qrField = state.fields.firstOrNull { it.type == FieldType.NAV_QR }
+    val attachedQr = qrField.takeIf { locationField != null }
+    val fieldRows = remember(state.fields) {
+        if (attachedQr == null) state.fields else state.fields.filterNot { it.id == attachedQr.id }
+    }
 
     // 左滑关闭（v0.6.57 引入；v0.6.58 内嵌化后由**相机页的静态父层**接管）。
     //
@@ -650,11 +672,15 @@ fun EditorScreen(
                             },
                         )
                     } // else（静态预览）结束
-                    // 魔棒：预览窗左下角=打开模板选择器（用户拍板 2026-10-16：要让用户
-                    // 看到魔棒图标才知道它是切模板的入口；右下角是眼睛=相机预览开关）
+                    // 预览角落的控件不要遮住二维码。仅在选中同一底角时移到上方，
+                    // 按开关预留位置，避免定位信号变化时按钮来回跳动。
+                    val qrCorner = qrField?.takeIf { it.enabled }?.navPosition
+                    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                    val moveWand = qrCorner == (if (rtl) 8 else 6)
+                    val moveEye = qrCorner == (if (rtl) 6 else 8)
                     Box(
                         Modifier
-                            .align(Alignment.BottomStart)
+                            .align(if (moveWand) Alignment.TopStart else Alignment.BottomStart)
                             .padding(6.dp)
                             .size(38.dp)
                             .clip(RoundedCornerShape(10.dp))
@@ -675,7 +701,7 @@ fun EditorScreen(
                     if (cameraReady && !embedded) {
                         Box(
                             Modifier
-                                .align(Alignment.BottomEnd)
+                                .align(if (moveEye) Alignment.TopEnd else Alignment.BottomEnd)
                                 .padding(6.dp)
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
@@ -721,36 +747,38 @@ fun EditorScreen(
                             onScalar = vm::setTemplateScalar,
                             onSwitch = vm::setTemplateSwitch,
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(4.dp))
                     }
                 }
-                itemsIndexed(state.fields, key = { _, f -> f.id }) { _, field ->
+                itemsIndexed(fieldRows, key = { _, f -> f.id }) { _, field ->
                     val isDragging = draggingId == field.id
                     // pointerInput 的 key 稳定（不随重组重启），闭包里直接捕获的状态会停留在
                     // 首次组合的旧值——必须经 rememberUpdatedState 取最新；也不能把 fields
                     // 放进 key（拖动排序中 move 会改列表，重启手势会断拖）
                     val fieldsNow by rememberUpdatedState(state.fields)
+                    val rowsNow by rememberUpdatedState(fieldRows)
                     // 把让位动画挂在 LazyColumn 的直接子项；手里的一项始终直接跟随手指。
-                    val movement = if (isDragging) Modifier.zIndex(1f) else Modifier.animateItem(
+                    val movement = if (isDragging) Modifier.zIndex(1f).graphicsLayer {
+                        translationY = dragOffset
+                        shadowElevation = 8.dp.toPx()
+                    } else Modifier.animateItem(
                         fadeInSpec = null, placementSpec = tween(160), fadeOutSpec = null,
                     )
                     Column(movement) {
                         FieldRow(
                             field = field,
                             style = state.style,
-                            offsetY = { if (isDragging) dragOffset else 0f },
+                            hasNavPoint = hasNavPoint,
                             elevated = isDragging,
-                            onToggle = { vm.setEnabled(field.id, !field.enabled) },
+                            onToggle = { vm.setEnabled(field.id, it) },
                             onEdit = {
                                 // 图片字段（v0.6.63）走图片对话框；文字字段走原对话框
                                 if (field.type == FieldType.IMAGE) editingImageField = field
                                 else editingField = field
                             },
                             onDelete = { vm.remove(field.id) },
-                            modifier = Modifier
+                            modifier = if (field.type == FieldType.NAV_QR) Modifier else Modifier
                                 .pointerInput(field.id, state.fields.size) {
-                                    // 用当前行实际高度做步进交换，不依赖 listState.layoutInfo
-                                    // （避免 move 后布局信息尚未更新导致的位置竞态）
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = {
                                             draggingId = field.id
@@ -760,18 +788,27 @@ fun EditorScreen(
                                             change.consume()
                                             if (draggingId != field.id) return@detectDragGesturesAfterLongPress
                                             dragOffset += amount.y
-                                            val from = fieldsNow.indexOfFirst { it.id == field.id }
-                                            if (from < 0) return@detectDragGesturesAfterLongPress
-                                            val rowH = size.height.toFloat()
-                                            if (rowH <= 0) return@detectDragGesturesAfterLongPress
-                                            // 拖过半行高度即与相邻行交换，offset 补偿保持视觉跟手
-                                            if (dragOffset >= rowH / 2 && from < fieldsNow.size - 1) {
-                                                vm.move(from, from + 1)
-                                                dragOffset -= rowH
-                                            } else if (dragOffset <= -rowH / 2 && from > 0) {
-                                                vm.move(from, from - 1)
-                                                dragOffset += rowH
+                                            val row = rowsNow.indexOfFirst { it.id == field.id }
+                                            if (row < 0) return@detectDragGesturesAfterLongPress
+                                            val step = if (dragOffset > 0) 1 else -1
+                                            val next = rowsNow.getOrNull(row + step)
+                                                ?: return@detectDragGesturesAfterLongPress
+                                            if (next.type == FieldType.NAV_QR) return@detectDragGesturesAfterLongPress
+                                            // 只按稳定 id 读相邻项高度，位置与二维码、计数与防伪码都占两行。
+                                            // 顺序以最新字段列表为准，拖动时布局索引可能滞后一帧。
+                                            val rowH = listState.layoutInfo.visibleItemsInfo
+                                                .firstOrNull { it.key == next.id }?.size ?: size.height
+                                            if (rowH <= 0 || kotlin.math.abs(dragOffset) < rowH / 2f) {
+                                                return@detectDragGesturesAfterLongPress
                                             }
+                                            val from = fieldsNow.indexOfFirst { it.id == field.id }
+                                            var to = fieldsNow.indexOfFirst { it.id == next.id }
+                                            if (from < 0 || to < 0) return@detectDragGesturesAfterLongPress
+                                            if (step > 0 && next.type == FieldType.LOCATION &&
+                                                fieldsNow.getOrNull(to + 1)?.type == FieldType.NAV_QR
+                                            ) to++
+                                            vm.move(from, to)
+                                            dragOffset -= step * rowH
                                         },
                                         onDragEnd = {
                                             draggingId = null
@@ -784,6 +821,17 @@ fun EditorScreen(
                                     )
                                 },
                         )
+                        if (field.id == locationField?.id && attachedQr != null) {
+                            FieldRow(
+                                field = attachedQr,
+                                style = state.style,
+                                hasNavPoint = hasNavPoint,
+                                elevated = isDragging,
+                                onToggle = { vm.setEnabled(attachedQr.id, it) },
+                                onEdit = { editingField = attachedQr },
+                                onDelete = null,
+                            )
+                        }
                         // 防伪码入口（v0.6.16，用户需求）：紧贴在「计数」字段下方。
                         // 没有计数字段的模板（打卡系列）在列表末尾兜底补一行
                         if (field.type == FieldType.COUNT) {
@@ -812,7 +860,6 @@ fun EditorScreen(
                         onToggle = vm::setMarksEnabled,
                         onOpen = { showAntiFakeDialog = true },
                     )
-                    Spacer(Modifier.height(8.dp))
                 }
             }
 
@@ -822,7 +869,7 @@ fun EditorScreen(
                     onClick = { showAddDialog = true },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
@@ -842,7 +889,35 @@ fun EditorScreen(
     } // Box（左滑关闭手势层）结束
 
     editingField?.let { field ->
-        EditFieldDialog(
+        if (field.type == FieldType.NAV_QR) {
+            val manual = locationField?.pickedAddress != null || !locationField?.value.isNullOrBlank()
+            NavigationQrDialog(
+                field = field,
+                locationStatus = {
+                    if (hasNavPoint) {
+                        Text(
+                            (if (manual) I18n.t("使用已选地点") else I18n.t("使用拍摄位置")) +
+                                " · " + I18n.t("扫码可读坐标"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        LocationHintInline(
+                            text = if (photoValues != null) I18n.t("照片无可用坐标，请在「位置」中搜索地点")
+                                else if (manual) I18n.t("无坐标，请在「位置」中搜索地点或恢复自动定位")
+                                else I18n.t("无坐标，暂不生成二维码"),
+                            action = if (manual || photoValues != null) null else locationHintAction ?: I18n.t("刷新定位"),
+                            onAction = { if (locationHintAction != null) onLocationHintAction() else vm.refreshLocation() },
+                        )
+                    }
+                },
+                onDismiss = { editingField = null },
+                onConfirm = { position, style ->
+                    vm.updateNavigationQr(field.id, position, style)
+                    editingField = null
+                },
+            )
+        } else EditFieldDialog(
             field = field,
             history = (fieldHistory[field.label] ?: emptyList()).reversed(),
             autoLocation = autoLocation,
@@ -1077,50 +1152,24 @@ private fun AntiFakeRow(
     onToggle: (Boolean) -> Unit,
     onOpen: () -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // 与 FieldRow 的拖动/开关列对齐（无拖动柄，用等宽占位）
-            Spacer(Modifier.width(24.dp))
-            Switch(checked = enabled, onCheckedChange = onToggle)
-            Spacer(Modifier.width(8.dp))
-            Column(
-                Modifier
-                    .weight(1f)
-                    .padding(vertical = 8.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onOpen),
-            ) {
-                Text(I18n.t("防伪码&品牌"), fontWeight = FontWeight.Medium)
-                Text(
-                    when {
-                        !enabled -> I18n.t("未启用")
-                        antiFakeOn && manualCode.isNotBlank() ->
-                            I18n.t("手动：{c}").replace("{c}", manualCode)
-                        antiFakeOn && watermarkTooHigh -> I18n.t("水印位置过高，防伪校验会失真")
-                        antiFakeOn && badgeEnabled -> I18n.t("防伪码 + 品牌角标")
-                        antiFakeOn -> I18n.t("仅防伪码（自动：按画面内容计算）")
-                        // 总开关开着但防伪码关、角标开：说明右下角仍有东西
-                        badgeEnabled -> I18n.t("仅品牌角标")
-                        else -> I18n.t("两项都已关闭")
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (enabled && antiFakeOn && watermarkTooHigh && manualCode.isBlank()) {
-                        Color(0xFFFFB300)
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
+    val warning = enabled && antiFakeOn && watermarkTooHigh && manualCode.isBlank()
+    CompactFieldRow(
+        title = I18n.t("防伪码&品牌"),
+        subtitle = when {
+            !enabled -> I18n.t("未启用")
+            antiFakeOn && manualCode.isNotBlank() -> I18n.t("手动：{c}").replace("{c}", manualCode)
+            warning -> I18n.t("水印位置过高，防伪校验会失真")
+            antiFakeOn && badgeEnabled -> I18n.t("防伪码 + 品牌角标")
+            antiFakeOn -> I18n.t("仅防伪码（自动：按画面内容计算）")
+            badgeEnabled -> I18n.t("仅品牌角标")
+            else -> I18n.t("两项都已关闭")
+        },
+        leadingIcon = Icons.Default.VerifiedUser,
+        warning = warning,
+        enabled = enabled,
+        onToggle = onToggle,
+        onEdit = onOpen,
+    )
 }
 
 /**
@@ -1526,118 +1575,185 @@ private fun ProjectGroupIcon(modifier: Modifier = Modifier) {
 private fun FieldRow(
     field: WatermarkField,
     style: WatermarkStyle,
-    offsetY: () -> Float,
+    hasNavPoint: Boolean,
     elevated: Boolean,
-    onToggle: () -> Unit,
+    onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit,
+    onDelete: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    // 手势块以 field.id 为 key、不随重组重启，直接捕获 onEdit 会拿到旧闭包
-    // （旧 field 快照）——编辑保存后重点行打开的是修改前的值。经 rememberUpdatedState 取最新。
-    val currentOnEdit by rememberUpdatedState(onEdit)
-    Surface(
-        color = if (elevated) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
-        shadowElevation = if (elevated) 8.dp else 0.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer { translationY = offsetY() },
-    ) {
-        Row(
-            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Default.DragHandle, contentDescription = I18n.t("排序手柄（长按拖动）"))
-            Switch(checked = field.enabled, onCheckedChange = { onToggle() })
-            Spacer(Modifier.width(8.dp))
-            Column(
-                Modifier
-                    .weight(1f)
-                    .padding(vertical = 8.dp)
-                    .pointerInput(field.id) { detectTapGestures { currentOnEdit() } },
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        // 图片字段固定显示「图片水印」（用户需求 2026-12-09）：它的 label
-                        // 是转换前文字字段的缓存（删图切回时还原用），直接显示会让人
-                        // 以为没转换成功
-                        I18n.t(if (field.type == FieldType.IMAGE) "图片水印" else field.label),
-                        fontWeight = FontWeight.Medium,
-                    )
-                    if (field.isTitle) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            I18n.t("标题"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    // 时间/位置/天气被手动定格（值非空）时提示：不会自动刷新
-                    if ((field.type == FieldType.DATETIME || field.type == FieldType.LOCATION ||
-                            field.type == FieldType.WEATHER) && (field.value.isNotBlank() || field.pickedAddress != null)
-                    ) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            I18n.t("自定义"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFFB300),
-                        )
-                    }
-                    // 字段高亮 tag（v0.6.66，用户需求 2026-12-11：高亮的字段标题要加「高亮」tag）
-                    if (field.highlight && field.deletable && field.type != FieldType.IMAGE) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            I18n.t("高亮"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-                Text(
-                    // 图片字段（v0.6.63）的副行**固定显示图片尺寸**，不看 field.value——
-                    // 图片字段的文字内容不参与渲染，用户要的是「这张图多大」
-                    // （用户需求 2026-12-09：显示 xxpx × xxpx）
-                    if (field.type == FieldType.IMAGE) {
-                        imageFieldSubtitle(field)
-                    } else if (field.type == FieldType.LOCATION && field.pickedAddress != null) {
-                        assembleAddress(
-                            field.pickedAddress, style.addressOrder, style.addressHidden,
-                            style.showLatLng, style.addressDotSep,
-                        )
-                    } else {
-                        field.value
-                    }.ifBlank {
-                        when (field.type) {
-                            FieldType.DATETIME -> I18n.t("拍照时自动填写时间")
-                            FieldType.LOCATION -> if (field.pickedAddress != null) {
-                                I18n.t("已选地点，当前地址层级已隐藏")
-                            } else {
-                                I18n.t("自动定位（可点此处手动编辑）")
-                            }
-                            FieldType.COUNT -> I18n.t("每次拍照自动 +1")
-                            FieldType.WEATHER -> I18n.t("自动获取天气（可手动填写）")
-                            // 盾牌验证行（v0.6.42）：留空即用默认文案，别显示「未填写」
-                            FieldType.VERIFY -> I18n.t("默认：已验证照片真实性")
-                            // 巡逻副标题（v0.6.51）：同上，留空=「执勤巡逻」
-                            FieldType.SUBTITLE -> I18n.t("默认：执勤巡逻")
-                            FieldType.IMAGE -> I18n.t("未选择图片")
-                            else -> I18n.t("未填写")
-                        }
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            // 仅可删除字段（deletable 由模板定义；旧数据已按类型规则迁移）显示删除按钮
-            if (field.deletable) {
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = I18n.t("删除字段"))
-                }
-            }
+    val qr = field.type == FieldType.NAV_QR
+    val missingPoint = qr && field.enabled && !hasNavPoint
+    // 图片的 label 保存转换前的标题供重置用，显示时只读图片尺寸。
+    val title = when (field.type) {
+        FieldType.IMAGE -> I18n.t("图片水印")
+        FieldType.NAV_QR -> I18n.t("导航二维码")
+        else -> I18n.t(field.label)
+    }
+    val subtitle = when {
+        missingPoint -> I18n.t("无坐标，暂不生成二维码")
+        qr -> I18n.t("官网选地图") + " · " + navPositionLabel(field.navPosition) +
+            " · ${field.navStyle.sizePercent}% · " + I18n.t("扫码可读坐标")
+        field.type == FieldType.IMAGE -> imageFieldSubtitle(field)
+        field.type == FieldType.LOCATION && field.pickedAddress != null ->
+            assembleAddress(
+                field.pickedAddress, style.addressOrder, style.addressHidden,
+                style.showLatLng, style.addressDotSep,
+            )
+        else -> field.value
+    }.ifBlank {
+        when (field.type) {
+            FieldType.DATETIME -> I18n.t("拍照时自动填写时间")
+            FieldType.LOCATION -> if (field.pickedAddress != null) {
+                I18n.t("已选地点，当前地址层级已隐藏")
+            } else I18n.t("自动定位（可点此处手动编辑）")
+            FieldType.COUNT -> I18n.t("每次拍照自动 +1")
+            FieldType.WEATHER -> I18n.t("自动获取天气（可手动填写）")
+            FieldType.VERIFY -> I18n.t("默认：已验证照片真实性")
+            FieldType.SUBTITLE -> I18n.t("默认：执勤巡逻")
+            FieldType.IMAGE -> I18n.t("未选择图片")
+            else -> I18n.t("未填写")
         }
     }
+    CompactFieldRow(
+        title = title,
+        subtitle = subtitle,
+        enabled = field.enabled,
+        onToggle = onToggle,
+        onEdit = onEdit,
+        modifier = modifier,
+        leadingIcon = if (qr) Icons.Default.QrCode2 else null,
+        warning = missingPoint,
+        elevated = elevated,
+        onDelete = if (!qr && field.deletable) onDelete else null,
+    ) {
+        if (field.isTitle) FieldTag(I18n.t("标题"))
+        if (field.type in AUTO_FIELD_TYPES && (field.value.isNotBlank() || field.pickedAddress != null)) {
+            FieldTag(I18n.t("自定义"), custom = true)
+        }
+        if (field.highlight && field.deletable && field.type != FieldType.IMAGE) {
+            FieldTag(I18n.t("高亮"))
+        }
+    }
+}
+
+/** 两行正文只占 36dp。开关缩小到约 38×23dp，外层独立接收 48×48dp 范围内的点按。
+ *  不固定行高，大字号时允许正文自然撑开；编辑与开关、删除各自拥有独立的触摸区域。 */
+@Composable
+private fun CompactFieldRow(
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    warning: Boolean = false,
+    elevated: Boolean = false,
+    onDelete: (() -> Unit)? = null,
+    tags: @Composable () -> Unit = {},
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = if (elevated) colors.surfaceContainerHigh else colors.surface,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Row(
+                Modifier.padding(start = 8.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        leadingIcon ?: Icons.Default.DragHandle,
+                        contentDescription = if (leadingIcon == null) I18n.t("排序手柄（长按拖动）") else null,
+                        tint = if (leadingIcon != null && enabled) colors.primary else colors.outline,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Box(
+                    Modifier.size(48.dp)
+                        .semantics { contentDescription = title }
+                        .toggleable(value = enabled, role = Role.Switch, onValueChange = onToggle),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Switch(
+                        checked = enabled, onCheckedChange = null,
+                        modifier = Modifier.requiredSize(52.dp, 32.dp).scale(0.72f),
+                    )
+                }
+                Row(
+                    Modifier.weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button, onClick = onEdit)
+                        .heightIn(min = 48.dp)
+                        .padding(start = 6.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontSize = 16.sp,
+                                color = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            tags()
+                        }
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (warning) colors.error else colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (onDelete == null) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ForwardArrow,
+                            contentDescription = null,
+                            tint = colors.outline,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                if (onDelete != null) {
+                    IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = I18n.t("删除字段"),
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(
+                Modifier.padding(start = 86.dp, end = 12.dp),
+                thickness = androidx.compose.ui.unit.Dp.Hairline,
+                color = colors.outlineVariant.copy(alpha = 0.55f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FieldTag(text: String, custom: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    Text(
+        text,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (custom) colors.onTertiaryContainer else colors.onPrimaryContainer,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(start = 6.dp)
+            .background(if (custom) colors.tertiaryContainer else colors.primaryContainer, RoundedCornerShape(4.dp))
+            .padding(horizontal = 4.dp),
+    )
 }
 
 /**

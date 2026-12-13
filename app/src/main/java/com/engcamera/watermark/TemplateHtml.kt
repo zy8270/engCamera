@@ -49,7 +49,7 @@ object TemplateHtml {
             // 盾牌验证行（v0.6.42）：与原生渲染同规则，留空显示本地化默认文案
             FieldType.VERIFY -> f.value.ifBlank { com.engcamera.i18n.I18n.t("已验证照片真实性") }
             // 图片水印（v0.6.63）：没有文字内容
-            FieldType.IMAGE -> ""
+            FieldType.IMAGE, FieldType.NAV_QR -> ""
             else -> f.value
         }
         // 天气 emoji 开关：文本值随开关变化，cacheKey 的 values 部分自动失效触发重渲
@@ -81,11 +81,13 @@ object TemplateHtml {
         var body = fragment
             .replace("{BG_A}", "%.2f".format(bgAlpha))
             .replace("{ACCENT}", accent)
+        // 码由原生画布覆盖，导入模板不能把它当文字占位符。
+        body = replacePlaceholder(removeFieldBlocks(body, "NAV_QR"), "NAV_QR", "")
         val enabledTypes = state.fields.filter { it.enabled }.map { it.type }.toSet()
         for (type in FieldType.entries) {
             // 图片水印（v0.6.63）：不进 HTML（图片由 ImageWatermark 单独贴上去）。
             // 跳过整轮——否则 {{IMAGE}} 占位符会被 valueOf 的 ifBlank 兜成标签「图片」
-            if (type == FieldType.IMAGE) continue
+            if (!type.isText) continue
             if (type in enabledTypes) {
                 val label = state.fields.firstOrNull { it.type == type && it.enabled }?.label ?: type.name
                 body = replacePlaceholder(body, type.name, escape(valueOf(type, label, state, dynamic)))
@@ -127,7 +129,7 @@ object TemplateHtml {
         val extra = state.fields.filter { f ->
             // 图片水印（v0.6.63）不是文字：图片由 ImageWatermark 单独贴到照片上，
             // 绝不能在这里被注入成一行空文字
-            f.enabled && f.type != FieldType.IMAGE && !f.isTitle &&
+            f.enabled && f.type.isText && !f.isTitle &&
                 !(f.type in placeholderTypes && firstEnabledByType[f.type]?.id == f.id)
         }
         if (extra.isEmpty()) return body.replace(EXTRA_MARKER, "")
@@ -159,7 +161,7 @@ object TemplateHtml {
         for (m in Regex("\\{\\{\\s*([A-Z_]+)((?:\\|[^}]*)?)\\s*\\}\\}").findAll(html)) {
             val type = FieldType.entries.firstOrNull { it.name == m.groupValues[1] } ?: continue
             // 图片水印（v0.6.63）不是文字字段，网页模板不支持它——忽略这个占位符
-            if (type == FieldType.IMAGE) continue
+            if (!type.isText) continue
             if (!seen.add(type)) continue
             var label = when (type) {
                 FieldType.PROJECT_NAME -> "工程名称"

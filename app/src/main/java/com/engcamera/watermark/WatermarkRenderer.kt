@@ -18,6 +18,8 @@ import android.text.TextPaint
 import com.engcamera.data.AddressParts
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.FieldType
+import com.engcamera.data.NavigationStamp
+import com.engcamera.data.navigationStamp
 import com.engcamera.data.TemplateBackend
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.WatermarkState
@@ -166,8 +168,8 @@ object WatermarkRenderer {
     ): Block {
         // 图片水印（v0.6.63）不进文字块：图片有自己的位置/大小/透明度，由
         // ImageWatermark 单独绘制。这里先摘掉，所有原生布局的字段循环无需各改一遍。
-        val s = if (state.fields.any { it.type == FieldType.IMAGE }) {
-            state.copy(fields = state.fields.filter { it.type != FieldType.IMAGE })
+        val s = if (state.fields.any { !it.type.isText }) {
+            state.copy(fields = state.fields.filter { it.type.isText })
         } else {
             state
         }
@@ -2962,8 +2964,10 @@ object WatermarkRenderer {
         com.engcamera.util.FullScreenWatermarkRenderer.drawOnCanvas(
             canvas, canvasW, canvasH, fullScreenWatermark,
         )
+        // 只有图像或二维码时不启动 WebView，也不让自带固定文案的模板补画文字。
+        val hasText = state.fields.any { it.enabled && it.type.isText }
         val tpl = WatermarkTemplates.find(state.templateId)
-        val isWeb = tpl?.backend == TemplateBackend.WEB && tpl.html != null
+        val isWeb = hasText && tpl?.backend == TemplateBackend.WEB && tpl.html != null
         var renderState = state
         if (isWeb) {
             val key = webCacheKey(state, dynamic, minOf(canvasW, canvasH))
@@ -3002,20 +3006,22 @@ object WatermarkRenderer {
         val fullBar = isFullWidthBar(renderState)
         // 液态玻璃：render 只出纯文本块，玻璃卡在定位后单独叠加（采样成片画面）
         val isLiquid = renderState.style.layout == "LIQUID_GLASS"
-        val block = if (fullBar) {
+        val block = if (!hasText) {
+            null
+        } else if (fullBar) {
             val vertical = ((rot.roundToInt() % 180 + 180) % 180) == 90
             render(renderState, basis, dynamic, blockWidthOverride = if (vertical) canvasH else canvasW)
         } else {
             render(renderState, basis, dynamic)
         }
         val imageRoll = if (gravityAnchor) 0f else e.toFloat()
-        if (block.width <= 1) {
+        if (block == null || block.width <= 1) {
             // 水印全关（无字段）时：图片水印、防伪码、品牌角标照样要画。
             // 没有文字块 → 图片层退回「画面正中虚拟块」，否则整张图会消失
             val imageFrame = ImageWatermark.BlockBox(0f, 0f, 0f, 0f, rot, imageRoll)
             ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, imageFrame, above = false)
             ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, imageFrame, above = true)
-            drawBottomMarks(canvas, canvasW, canvasH, state, antiFakeCode)
+            drawFrameMarks(canvas, canvasW, canvasH, state, antiFakeCode, state.navigationStamp(dynamic))
             return
         }
         // 网页位图按固定宽渲染（WebTemplateRenderer.RENDER_WIDTH），绘制时缩放到
@@ -3086,30 +3092,39 @@ object WatermarkRenderer {
         // 只有拉到所有字段最上方才能压住核心水印）。几何同 below 那一层（块为母体）
         ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, imageBlock, above = true)
         // 防伪码/品牌角标最后画：水印块拖到右下角时它们仍在最上层可见
-        drawBottomMarks(canvas, canvasW, canvasH, state, antiFakeCode)
+        drawFrameMarks(canvas, canvasW, canvasH, state, antiFakeCode, state.navigationStamp(dynamic))
     }
 
-    /** 防伪码 + 品牌角标（v0.6.31）：图片坐标系右下角固定块，不随水印锚点/旋转移动。
-     *  两者共用 [com.engcamera.util.BottomMarks.drawBottomCorner] 的同一个旋转矩阵，
-     *  避免预览与成片错位。开关互相独立：防伪码默认关、品牌角标默认开。 */
-    private fun drawBottomMarks(canvas: Canvas, canvasW: Int, canvasH: Int, state: WatermarkState, code: String?) {
-        // v0.6.57（用户需求 2026-12-05）：总开关关掉 = 右下角什么都不画（两个分开关失效）
-        if (!state.marksEnabled) return
-        val showCode = state.antiFake && !code.isNullOrBlank()
-        val showBadge = state.brandBadge
-        if (!showCode && !showBadge) return
-        com.engcamera.util.BottomMarks.drawBottomCorner(
-            canvas, canvasW, canvasH,
-            code = if (showCode) code else null,
-            badgeImage = if (showBadge) com.engcamera.util.BrandBadgeImage.current(state.brandBadgeFile) else null,
-            // 角标文字可自定义（v0.6.31 用户需求）：空值由 BottomMarks 回退默认文案
-            line1 = state.brandBadgeLine1,
-            line2 = state.brandBadgeLine2,
-            pill = state.brandBadgePill,
-            badgeScale = state.brandBadgeScale,
-            // v0.6.42：开关必须显式传——只靠 badgeImage=null 会让关掉开关时画出文字角标
-            badgeEnabled = showBadge,
-        )
+    /** 取景器、确认页和成片共用。只有选中右下格时才需避开品牌/防伪码。 */
+    internal fun drawFrameMarks(
+        canvas: Canvas,
+        canvasW: Int,
+        canvasH: Int,
+        state: WatermarkState,
+        code: String?,
+        stamp: NavigationStamp?,
+        roll: Float = 0f,
+        badge: Bitmap? = if (state.marksEnabled && state.brandBadge) {
+            com.engcamera.util.BrandBadgeImage.current(state.brandBadgeFile)
+        } else null,
+    ): Float {
+        val inset = if (state.marksEnabled) {
+            com.engcamera.util.BottomMarks.drawBottomCorner(
+                canvas, canvasW, canvasH,
+                code = code.takeIf { state.antiFake },
+                badgeImage = badge,
+                rollDeg = roll,
+                line1 = state.brandBadgeLine1,
+                line2 = state.brandBadgeLine2,
+                pill = state.brandBadgePill,
+                badgeScale = state.brandBadgeScale,
+                badgeEnabled = state.brandBadge,
+            )
+        } else 0f
+        if (stamp != null) {
+            NavigationQrRenderer.draw(canvas, canvasW, canvasH, stamp.url, stamp.position, roll, inset, stamp.style)
+        }
+        return inset
     }
 
     /** 渐变底栏"拉满整张照片宽度"模式：水印宽度滑杆拉到最大（>=99.9%） */

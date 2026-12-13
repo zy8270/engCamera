@@ -21,6 +21,8 @@ import androidx.lifecycle.viewModelScope
 import com.engcamera.EngCameraApp
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.FieldType
+import com.engcamera.data.navigationStamp
+import com.engcamera.data.hasVisibleFields
 import com.engcamera.data.FrameRatio
 import com.engcamera.data.ThemeMode
 import com.engcamera.data.WatermarkState
@@ -30,6 +32,8 @@ import com.engcamera.plugin.QrStatus
 import kotlinx.coroutines.flow.distinctUntilChanged
 import com.engcamera.sensor.GravitySensor
 import com.engcamera.util.MediaSaver
+import com.engcamera.util.AntiCounterfeit
+import com.engcamera.watermark.NavigationQrRenderer
 import com.engcamera.util.VideoWatermarker
 import com.engcamera.watermark.CollageRenderer
 import com.engcamera.watermark.WatermarkRenderer
@@ -147,6 +151,8 @@ data class CameraUiState(
         val isVideo: Boolean = false,
         /** 视频时长（毫秒），照片为 0 */
         val durationMs: Long = 0L,
+        /** 相册照片可读的 EXIF 坐标。绝不把编辑手机当前的位置当作原照片的位置。 */
+        val navigationFix: Pair<Double, Double>? = null,
     )
 
     /** 文字标注元素 */
@@ -413,6 +419,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                     location = locationSource.text.value,
                     weather = locationSource.weather.value,
                     addressParts = locationSource.addressParts.value,
+                    navigationFix = locationSource.currentNavigationFix(),
                 )
                 delay(1000)
             }
@@ -991,7 +998,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         viewModelScope.launch(Dispatchers.IO) {
             val items = uris.mapNotNull { u ->
                 val isVideo = isVideoUri(u)
-                if (isVideo) annotateVideoItem(u) else annotateAspect(u)?.let { CameraUiState.AnnotateItem(u, it) }
+                if (isVideo) annotateVideoItem(u) else annotatePhotoItem(u)
             }
             if (items.isEmpty()) {
                 _ui.update { it.copy(toast = I18n.t("图片读取失败")) }
@@ -1059,7 +1066,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         annotateJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 if (item.isVideo) burnVideoAndSave(item.uri, anns, texts)
-                else burnAnnotateAndSave(item.uri, anns, texts)
+                else burnAnnotateAndSave(item.uri, item.navigationFix, anns, texts)
                 val nextIdx = st.annotateIndex + 1
                 _ui.update { s ->
                     if (nextIdx >= s.annotateQueue.size) {
@@ -1114,7 +1121,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         textItems: List<CameraUiState.TextItem>,
     ) = withContext(Dispatchers.IO) {
         val effective = watermark.value
-        val dyn = dynamic.value
+        val dyn = dynamic.value.copy(navigationFix = null)
         // 标注层：按视频显示尺寸画（与照片保存同一套归一化坐标与线宽比例）
         val (vw, vh) = annotateQueueSize(uri) ?: error(I18n.t("无法读取视频尺寸"))
         val layer = if (annotations.isEmpty() && textItems.isEmpty()) {
@@ -1172,22 +1179,24 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         }
     }.getOrNull()
 
-    /** 读取图片转正后的宽高比（宽/高） */
-    private fun annotateAspect(uri: Uri): Float? = runCatching {
-        val deg = context.contentResolver.openInputStream(uri)?.use {
-            ExifInterface(it).rotationDegrees
-        } ?: 0
+    /** EXIF 坐标可能被系统隐去，缺失时只允许手选地点生成导航码。 */
+    private fun annotatePhotoItem(uri: Uri): CameraUiState.AnnotateItem? = runCatching {
+        val exif = context.contentResolver.openInputStream(uri)?.use { ExifInterface(it) }
+        val deg = exif?.rotationDegrees ?: 0
+        val point = runCatching { exif?.latLong?.let { it[0] to it[1] } }.getOrNull()
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
         if (opts.outWidth <= 0 || opts.outHeight <= 0) return@runCatching null
-        if (deg == 90 || deg == 270) opts.outHeight.toFloat() / opts.outWidth
+        val aspect = if (deg == 90 || deg == 270) opts.outHeight.toFloat() / opts.outWidth
         else opts.outWidth.toFloat() / opts.outHeight
+        CameraUiState.AnnotateItem(uri, aspect, navigationFix = point)
     }.getOrNull()
 
     /** 给相册图片烧录水印+标注：解码（按上限采样）→ EXIF 转正 → 烧录 → 存 DCIM/Camera。
      *  标注归一化坐标×成片宽高与预览照片盒同构（v225，与 confirmSave 一致：标注盖水印） */
     private suspend fun burnAnnotateAndSave(
         uri: Uri,
+        navigationFix: Pair<Double, Double>?,
         annotations: List<CameraUiState.PhotoAnnotation> = emptyList(),
         textItems: List<CameraUiState.TextItem> = emptyList(),
     ) = withContext(Dispatchers.IO) {
@@ -1219,10 +1228,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         // 替换），与该模式预览一致——横持手机保存也不会把水印转 90°
         val effective = watermark.value
         // 防伪码（v0.6.16）：对未加水印/未批注的 upright 算指纹，再随水印一起烧录
-        val antiFakeCode = antiFakeCodeFor(effective, upright)
+        val importedValues = dynamic.value.copy(navigationFix = navigationFix)
+        val antiFakeCode = antiFakeCodeFor(effective, upright, importedValues)
         WatermarkRenderer.drawOnCanvas(
             canvas, upright.width, upright.height,
-            effective, dynamic.value, effective.rotationDeg, 0,
+            effective, importedValues, effective.rotationDeg, 0,
             backdrop = upright,
             gravityAnchor = true, // 待标注图片本身摆正显示，图片系=重力系，锚点直接落位
             antiFakeCode = antiFakeCode,
@@ -1403,7 +1413,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     /** 删除图片字段（取景器里图片左上角 X，二次确认后调；确认由 UI 负责） */
     fun removeImageField(id: String) {
         container.repository.update { st ->
-            st.copy(fields = st.fields.filterNot { it.id == id })
+            st.copy(fields = st.fields.filterNot { it.id == id && it.type == FieldType.IMAGE })
         }
     }
 
@@ -1529,9 +1539,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             return
         }
         _ui.update { it.copy(capturing = true) }
-        // 按下快门补一次高精度取点（v0.6.35）：常态是 30 秒低频轮询，用户可能已经
-        // 走了几十米。这里不阻塞拍照——拿到的点会立刻更新 dynamic，本次若赶不上
-        // 就用最近一次的值（水印里坐标误差最多几十米，但绝大多数情况几秒内就到）
+        // 普通模式补一次高精度取点。自动导航模式已有持续请求，无须等待定位再拍照。
         locationSource.requestFreshFix()
         playShutterIfNeeded()
         val frameRotation = frameRotationFor(quantizedRoll.value)
@@ -1543,6 +1551,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                 file.delete()
                 _ui.update { it.copy(capturing = false, toast = I18n.t("拍照失败")) }
                 return@takePhoto
+            }
+            // JPEG 已采集，立即定格。后台解码、确认、标注和另存都共用同一地点。
+            val capturedState = effectiveWatermark.value
+            val capturedValues = dynamic.value.copy(navigationFix = locationSource.captureNavigationFix())
+            if (capturedState.fields.any { it.type == FieldType.NAV_QR && it.enabled } &&
+                capturedState.navigationStamp(capturedValues) == null
+            ) {
+                _ui.update { it.copy(toast = I18n.t("无有效坐标，本张照片未生成导航二维码")) }
             }
             if (container.repository.photoConfirm.value) {
                 // 拍照后确认（用户拍板 2026-10-16）：不闪黑、不落盘——解码转正进预览框，
@@ -1561,8 +1577,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                                 annotations = emptyList(),
                                 textItems = emptyList(),
                                 annotationColor = 0xFFFF5252L,
-                                confirmWatermark = effectiveWatermark.value,
-                                confirmDynamic = dynamic.value,
+                                confirmWatermark = capturedState,
+                                confirmDynamic = capturedValues,
                                 confirmRoll = quantizedRoll.value,
                                 confirmFrameRotation = frameRotation,
                                 confirmEditWatermark = false,
@@ -1581,7 +1597,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             _ui.update { it.copy(shutterTick = it.shutterTick + 1) }
             viewModelScope.launch(Dispatchers.IO) {
                 try {
-                    burnAndSave(file, frameRotation, mirror = mirror)
+                    burnAndSave(file, frameRotation, mirror, capturedState, capturedValues)
                     incrementCount()
                     _ui.update { it.copy(capturing = false) }
                     _mediaVersion.value += 1
@@ -1880,13 +1896,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         texts: List<CameraUiState.TextItem>,
     ) {
         // v0.6.63：图片水印也算水印（只剩图片字段时必须烧录）
-        val noWatermark = wmState.fields.none {
-            it.enabled && (it.type != FieldType.IMAGE || it.imageFile.isNotBlank())
-        }
+        val noWatermark = !wmState.hasVisibleFields(wmState.navigationStamp(dyn))
         val takenAt = System.currentTimeMillis()
         // 防伪码（v0.6.16）：photo 是未经水印/批注的原始画面——忽略水印、无视批注都由
         // 这一点保证；防伪码本身在 drawOnCanvas 里画到右下角。手动码优先。
-        val antiFakeCode = antiFakeCodeFor(wmState, photo)
+        val antiFakeCode = antiFakeCodeFor(wmState, photo, dyn)
         // 全屏水印的"保留一张无水印照片"（v0.6.62，用户需求 2026-12-08）
         val fs = container.repository.fullScreenWatermark.value
         val keepClean = fs.enabled && fs.keepCleanCopy
@@ -1948,19 +1962,23 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
      * frameRotation 为屏幕系→成片系的换算角（只由持机方向决定，不能用 EXIF——EXIF 含传感器基准角）。
      * mirror（v0.6.52）= 成片是否水平翻转，与取景器的翻转保持一致。
      */
-    private suspend fun burnAndSave(tempFile: File, frameRotation: Int, mirror: Boolean = false) {
+    private suspend fun burnAndSave(
+        tempFile: File,
+        frameRotation: Int,
+        mirror: Boolean,
+        effective: WatermarkState,
+        capturedValues: DynamicValues,
+    ) {
         val upright = decodeUpright(tempFile, mirror = mirror)
         // 水印全关时成片=原图：只保存一张（即使"保存原图"开着也不重复存两张）；
         // 但防伪码或品牌角标开着时仍须走烧录路径（右下角要印东西）。
         // v0.6.63：图片水印也是水印——只剩图片字段时同样必须烧录
-        val noWatermark = effectiveWatermark.value.fields.none {
-            it.enabled && (it.type != FieldType.IMAGE || it.imageFile.isNotBlank())
-        }
+        val noWatermark = !effective.hasVisibleFields(effective.navigationStamp(capturedValues))
         // 右下角总开关（v0.6.57，用户需求 2026-12-05）：关掉后防伪码/角标都不画，守卫里也不能算它们
-        val marksOn = effectiveWatermark.value.marksEnabled
-        val antiFakeOn = marksOn && effectiveWatermark.value.antiFake
+        val marksOn = effective.marksEnabled
+        val antiFakeOn = marksOn && effective.antiFake
         // 品牌角标（v0.6.31）：默认开，必须算进守卫，否则全字段关闭时角标被跳过
-        val badgeOn = marksOn && effectiveWatermark.value.brandBadge
+        val badgeOn = marksOn && effective.brandBadge
         // 全屏水印（v0.6.55）：开着也要走烧录路径，否则全字段关闭时它会被跳过
         val fullScreenOn = container.repository.fullScreenWatermark.value.enabled
         if (noWatermark && !antiFakeOn && !badgeOn && !fullScreenOn) {
@@ -1974,12 +1992,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         val out = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         canvas.drawBitmap(upright, 0f, 0f, null)
-        val effective = effectiveWatermark.value
         // 防伪码（v0.6.16）：upright 未经水印/批注——忽略水印、无视批注都由此保证
-        val antiFakeCode = antiFakeCodeFor(effective, upright)
+        val antiFakeCode = antiFakeCodeFor(effective, upright, capturedValues)
         WatermarkRenderer.drawOnCanvas(
             canvas, upright.width, upright.height,
-            effective, dynamic.value, effective.rotationDeg, frameRotation,
+            effective, capturedValues, effective.rotationDeg, frameRotation,
             backdrop = upright,
             // 锚点为重力参照系：成片按方向元数据显示出来即重力系，直接落位不旋转
             // （九宫格「下方」=成片物理下方，与持机方向无关）；水印块旋转仍按 frameRotation 补偿
@@ -2006,7 +2023,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             cleanCanvas.drawBitmap(upright, 0f, 0f, null)
             WatermarkRenderer.drawOnCanvas(
                 cleanCanvas, upright.width, upright.height,
-                effective, dynamic.value, effective.rotationDeg, frameRotation,
+                effective, capturedValues, effective.rotationDeg, frameRotation,
                 backdrop = upright,
                 gravityAnchor = true,
                 antiFakeCode = antiFakeCode,
@@ -2019,17 +2036,26 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         tempFile.delete()
     }
 
-    /**
-     * 防伪码取值（v0.6.16）：开关关=null（不画）；手动值优先；空则按 pristine 位图
-     * 的画面内容算 14 位指纹。pristine 必须是**未经水印、未经批注**的位图——
-     * 「忽略水印、无视批注」全靠这一点，不做任何掩膜。
-     */
-    private fun antiFakeCodeFor(state: WatermarkState, pristine: Bitmap): String? {
-        // v0.6.57：总开关关掉时连算都不用算
+    /** 原图算指纹；导航码可能覆盖上部采样区，仅把码块合入取样，不修改原图和手动码。 */
+    private fun antiFakeCodeFor(state: WatermarkState, pristine: Bitmap, values: DynamicValues): String? {
         if (!state.marksEnabled || !state.antiFake) return null
         val manual = state.antiFakeCode.trim()
-        return if (manual.length == com.engcamera.util.AntiCounterfeit.LENGTH) manual
-        else runCatching { com.engcamera.util.AntiCounterfeit.compute(pristine) }.getOrNull()
+        if (manual.length == AntiCounterfeit.LENGTH) return manual
+        return runCatching {
+            val stamp = state.navigationStamp(values) ?: return@runCatching AntiCounterfeit.compute(pristine)
+            val w = pristine.width
+            val h = pristine.height
+            // 右下格避让品牌与防伪行。用空画布量出高度，其他八格不必测量。
+            val inset = if (stamp.position == 8) {
+                WatermarkRenderer.drawFrameMarks(Canvas(), w, h, state, AntiCounterfeit.PLACEHOLDER, null)
+            } else 0f
+            val patch = NavigationQrRenderer.fingerprintOverlay(pristine, stamp.url, stamp.position, inset, stamp.style)
+            try {
+                AntiCounterfeit.compute(pristine, patch)
+            } finally {
+                patch?.bitmap?.recycle()
+            }
+        }.getOrNull()
     }
 
     /** 拍照保存成功后计数 +1（本次成片显示拍照时的值，下一次拍摄递增） */    private fun incrementCount() = container.repository.update { st ->
@@ -2067,7 +2093,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         val timeline = mutableListOf(startAt to quantizedRoll.value)
         videoWatermarkSnapshot = VideoSnapshot(
             effectiveWatermark.value,
-            dynamic.value,
+            dynamic.value.copy(navigationFix = locationSource.captureNavigationFix()),
             frameRotationFor(quantizedRoll.value),
             startAt,
             timeline,
@@ -2280,7 +2306,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         val temp = File(context.cacheDir, "collage_${System.currentTimeMillis()}_${collageSeq}.jpg")
         // 快门瞬间冻结（与拍照确认页同款语义）
         val frozenWatermark = effectiveWatermark.value
-        val frozenDynamic = dynamic.value
+        val frozenDynamic = dynamic.value.copy(navigationFix = locationSource.captureNavigationFix())
         // 成片镜像（v0.6.52）：同样在快门瞬间定格，逐张随当时的镜头/开关
         val frozenMirror = mirrorFor(e.frontCamera)
         e.takePhoto(temp) { ok ->
@@ -2525,7 +2551,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                         // 直接在照片位图上画（bmp 内容即照片本体，无需再拷一层）。
                         // 相册导入的图**不烧水印**（用户需求 2026-11-15：相册里什么样就是什么样）
                         if (!item.fromGallery) {
-                            val antiFake = antiFakeCodeFor(item.watermark, bmp)
+                            val antiFake = antiFakeCodeFor(item.watermark, bmp, item.dynamic)
                             WatermarkRenderer.drawOnCanvas(
                                 Canvas(bmp),
                                 bmp.width, bmp.height,

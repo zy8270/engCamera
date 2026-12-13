@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.engcamera.EngCameraApp
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.FieldType
+import com.engcamera.data.NavigationQrStyle
 import com.engcamera.data.PlaceHistoryEntry
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.WatermarkState
@@ -364,6 +365,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
                     location = locationText.value,
                     weather = weatherText.value,
                     addressParts = container.locationSource.addressParts.value,
+                    navigationFix = container.locationSource.currentNavigationFix(),
                 )
                 delay(1000)
             }
@@ -440,7 +442,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
     }
 
     fun remove(id: String) = repo.update { s ->
-        s.copy(fields = s.fields.filterNot { it.id == id })
+        s.copy(fields = s.fields.filterNot { it.id == id && it.deletable && it.type != FieldType.NAV_QR })
+    }
+
+    fun updateNavigationQr(id: String, position: Int, style: NavigationQrStyle) = repo.update { s ->
+        s.copy(fields = s.fields.map { field ->
+            if (field.id == id && field.type == FieldType.NAV_QR) {
+                field.copy(navPosition = position.coerceIn(0, 8), navStyle = style.normalized())
+            } else field
+        })
     }
 
     fun addField(type: FieldType, label: String, value: String) {
@@ -623,7 +633,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
 
 
     fun move(from: Int, to: Int) = repo.update { s ->
-        if (from !in s.fields.indices || to !in s.fields.indices || from == to) {
+        if (from !in s.fields.indices || to !in s.fields.indices || from == to ||
+            s.fields[from].type == FieldType.NAV_QR
+        ) {
             s
         } else {
             val list = s.fields.toMutableList()

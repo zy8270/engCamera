@@ -112,9 +112,6 @@ object BottomMarks {
      */
     private const val IMAGE_MAX_H_PER_W = IMAGE_MAX_H_RATIO * 4f / 3f
 
-    /** 墨迹量尺（复用，避免每次绘制分配） */
-    private val inkBounds = Rect()
-
     /**
      * 画右下角整块（防伪条 + 品牌角标）。
      *
@@ -130,6 +127,7 @@ object BottomMarks {
      * @param pill 圆角块文字（空 = 默认「真实可验」）
      * @param badgeScale 导入图片的尺寸倍率（v0.6.40 用户需求：编辑器拉杆调节，1=默认上限）
      *
+     * @return 沿重力方向从画面底边到标记顶部的距离，供右下导航码避让。
      * 整块**不跟随**水印整体透明度（与防伪条原规则一致，底部标识恒清晰）。
      */
     fun drawBottomCorner(
@@ -144,10 +142,10 @@ object BottomMarks {
         pill: String = "",
         badgeScale: Float = 1f,
         badgeEnabled: Boolean = true,
-    ) {
+    ): Float {
         val hasCode = !code.isNullOrBlank()
         val hasBadge = badgeEnabled
-        if (!hasCode && !hasBadge) return
+        if (!hasCode && !hasBadge) return 0f
         val w = canvasW.coerceAtLeast(1).toFloat()
         val h = canvasH.coerceAtLeast(1).toFloat()
         val norm = ((rollDeg.roundToInt() % 360) + 360) % 360
@@ -177,17 +175,21 @@ object BottomMarks {
             anchorY = bottom
         }
 
-        if (hasBadge) {
+        val badgeHeight = if (hasBadge) {
             if (badgeImage != null) {
                 drawImageBadge(canvas, anchorX, anchorY, badgeImage, code.orEmpty(), w, badgeScale)
             } else {
                 drawDefaultBadge(canvas, anchorX, anchorY, code.orEmpty(), w, line1, line2, pill)
             }
-        }
+        } else 0f
         if (hasCode) {
             drawCode(canvas, anchorX, anchorY, code!!, w)
         }
         canvas.restore()
+        // 仅导航码的避让距离使用固定行高。品牌与防伪文字仍按实测墨迹绘制。
+        // 否则先算指纹时的占位码与成片实码字高可能差一两像素，反过来改变采样位置。
+        val occupied = badgeHeight + if (hasCode) AntiCounterfeit.stripTextSize(w) else 0f
+        return occupied + AntiCounterfeit.stripBottomInset(if (norm % 180 == 0) h else w)
     }
 
     /**
@@ -246,7 +248,7 @@ object BottomMarks {
         line1: String,
         line2: String,
         pill: String,
-    ) {
+    ): Float {
         val targetW = w * BADGE_W_RATIO
         // 空串回退默认文案（用户在编辑器里清空 = 用默认）
         val text1 = line1.ifBlank { DEFAULT_LINE1 }
@@ -326,6 +328,7 @@ object BottomMarks {
         // ---- L2：右对齐到圆角块左侧，与块垂直居中 ----
         val line2Right = pillRect.left - gapAbs
         drawTextInkRight(canvas, p2, text2, line2Right, l2InkTop, l2InkH)
+        return w * (BADGE_CODE_GAP_RATIO + L1_L2_GAP_RATIO) + (pillH + l2InkH) / 2f + l1InkH
     }
 
     /**
@@ -344,7 +347,7 @@ object BottomMarks {
         code: String,
         w: Float,
         scaleFactor: Float,
-    ) {
+    ): Float {
         val maxW = w * IMAGE_MAX_W_RATIO * scaleFactor
         // 高度上限也按宽算（见 IMAGE_MAX_H_PER_W 注释）：预览框形状不同也保持一致
         val maxH = w * IMAGE_MAX_H_PER_W * scaleFactor
@@ -363,6 +366,7 @@ object BottomMarks {
             setShadowLayer(w * 0.004f, w * 0.001f, w * 0.0015f, 0x99000000.toInt())
         }
         canvas.drawBitmap(bmp, null, dst, paint)
+        return ih + if (code.isNotBlank()) w * BADGE_CODE_GAP_RATIO else 0f
     }
 
     /** 画防伪码行（沿用 AntiCounterfeit 的画笔与文案，保证与旧版完全一致） */
@@ -376,6 +380,7 @@ object BottomMarks {
 
     /** 量出文字墨迹高度 */
     private fun inkHeight(paint: Paint, text: String): Float {
+        val inkBounds = Rect()
         paint.getTextBounds(text, 0, text.length, inkBounds)
         return inkBounds.height().toFloat().coerceAtLeast(1f)
     }
@@ -389,6 +394,7 @@ object BottomMarks {
      * 而末字后不会绘制字距，所以 measureText 正是「可见墨迹宽」，右对齐准确。
      */
     private fun drawTextInkRight(canvas: Canvas, paint: Paint, text: String, right: Float, inkTop: Float, inkH: Float) {
+        val inkBounds = Rect()
         paint.getTextBounds(text, 0, text.length, inkBounds)
         val baseline = inkTop - inkBounds.top
         canvas.drawText(text, right - paint.measureText(text), baseline, paint)
@@ -396,6 +402,7 @@ object BottomMarks {
 
     /** 左对齐画文字，且让**墨迹顶**落在 [inkTop] */
     private fun drawTextInkLeft(canvas: Canvas, paint: Paint, text: String, left: Float, inkTop: Float, inkH: Float) {
+        val inkBounds = Rect()
         paint.getTextBounds(text, 0, text.length, inkBounds)
         val baseline = inkTop - inkBounds.top
         canvas.drawText(text, left, baseline, paint)

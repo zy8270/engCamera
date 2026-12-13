@@ -36,6 +36,32 @@ fun t(zh: String): String = I18n.t(zh)
 
 /** 英文词典（键=中文字面量）。由构建期脚本从 t() 调用点收集，逐条人工翻译维护 */
 private val EN_DICT: Map<String, String> = mapOf(
+    // —— 导航二维码和字段列表 ——
+    "照片无可用坐标，请在「位置」中搜索地点" to "No coordinates in this photo. Search for a place in Location.",
+    "使用已选地点" to "Selected location",
+    "使用拍摄位置" to "Capture location",
+    "导航二维码" to "Navigation QR code",
+    "扫码可读坐标" to "Scan to read coordinates",
+    "无坐标，暂不生成二维码" to "No coordinates yet. QR code unavailable.",
+    "无坐标，请在「位置」中搜索地点或恢复自动定位" to "No coordinates. Search for a place in Location or switch back to automatic location.",
+    "无有效坐标，本张照片未生成导航二维码" to "No valid coordinates. This photo has no navigation QR code.",
+    "官网选地图" to "Map picker",
+    "二维码位置" to "QR code position",
+    "二维码大小" to "QR code size",
+    "样式" to "Style",
+    "不透明度" to "Opacity",
+    "背景复杂时可能难以扫码，建议调高不透明度。" to "On busy backgrounds, increase opacity for easier scanning.",
+    "黑色" to "Black",
+    "深灰" to "Dark gray",
+    "蓝色" to "Blue",
+    "青色" to "Teal",
+    "绿色" to "Green",
+    "紫色" to "Purple",
+    "红色" to "Red",
+    "棕色" to "Brown",
+    "清空文字" to "Clear text",
+    "未填写" to "Not set",
+    "点按开关显示，长按拖动调整顺序" to "Toggle visibility or hold and drag to reorder",
     // —— 相机主界面 ——
     "闪光灯" to "Flash",
     "设置" to "Settings",

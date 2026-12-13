@@ -995,7 +995,7 @@ class WatermarkRepository(private val context: Context) {
         // 同类型多字段（如今日·打卡1 的拍摄人/工作单位都是 CUSTOM）按第 k 个出现位对位继承，
         // 不能都用 firstOrNull（会拿到同一份值/同一个 id）
         val seenCounts = mutableMapOf<FieldType, Int>()
-        val newFields = tpl.fields.map { def ->
+        val newFields = tpl.fields.filterNot { it.type == FieldType.NAV_QR }.map { def ->
             val k = seenCounts.getOrDefault(def.type, 0)
             seenCounts[def.type] = k + 1
             val existing = cur.fields.filter { it.type == def.type }.getOrNull(k)
@@ -1006,6 +1006,7 @@ class WatermarkRepository(private val context: Context) {
                 type = def.type,
                 label = def.label,
                 value = existing?.value.orEmpty(),
+                pickedAddress = existing?.pickedAddress,
                 // 字段开关跟随用户现状（用户需求 2026-10-17）：切模板不改数据和开关；
                 // 目标模板独有的新字段才用模板默认开关；forceEnabled 字段恒用模板默认
                 // （如今日·打卡的天气默认关，用户需求 2026-10-31）
@@ -1035,7 +1036,7 @@ class WatermarkRepository(private val context: Context) {
             val result = newFields.toMutableList()
             imageFields.asReversed().forEach { img ->
                 val oldIdx = cur.fields.indexOfFirst { it.id == img.id }
-                val before = cur.fields.take(oldIdx.coerceAtLeast(0)).count { it.type != FieldType.IMAGE }
+                val before = cur.fields.take(oldIdx.coerceAtLeast(0)).count { it.type.isText }
                 result.add(before.coerceIn(0, result.size), img)
             }
             result
@@ -1043,7 +1044,8 @@ class WatermarkRepository(private val context: Context) {
         update {
             it.copy(
                 templateId = tpl.id,
-                fields = mergedFields,
+                // 先恢复图片相对文字的位置，再按位置字段重排导航码，保留用户选项。
+                fields = mergedFields + cur.fields.filter { it.type == FieldType.NAV_QR },
                 // 水印整体透明度是跨模板通用设置（v0.6.17），切模板保留用户当前值；
                 // 宽度只在「新旧模板都暴露水印宽度选项」时继承（用户白调不丢），
                 // 否则落目标模板设计默认（巡逻 0.33 等固定版式不被别的模板宽度污染，v265）
@@ -1250,7 +1252,7 @@ class WatermarkRepository(private val context: Context) {
             // 从下往上插（同 applyTemplate 的注释：落点=前面的非图片字段数）
             imageFields.asReversed().forEach { img ->
                 val oldIdx = cur.fields.indexOfFirst { it.id == img.id }
-                val before = cur.fields.take(oldIdx.coerceAtLeast(0)).count { it.type != FieldType.IMAGE }
+                val before = cur.fields.take(oldIdx.coerceAtLeast(0)).count { it.type.isText }
                 result.add(before.coerceIn(0, result.size), img)
             }
             return result
@@ -1264,13 +1266,14 @@ class WatermarkRepository(private val context: Context) {
                     anchorY = cur.anchorY,
                     rotationDeg = cur.rotationDeg,
                     followGravity = cur.followGravity,
-                    fields = mergeImages(snap.fields.filter { it.type != FieldType.IMAGE }),
+                    fields = mergeImages(snap.fields.filter { it.type.isText }) +
+                        snap.fields.filter { it.type == FieldType.NAV_QR },
                 )
             }
             return
         }
         val seenCounts = mutableMapOf<FieldType, Int>()
-        val newFields = tpl.fields.map { def ->
+        val newFields = tpl.fields.filterNot { it.type == FieldType.NAV_QR }.map { def ->
             val k = seenCounts.getOrDefault(def.type, 0)
             seenCounts[def.type] = k + 1
             val existing = cur.fields.filter { it.type == def.type }.getOrNull(k)
@@ -1387,7 +1390,8 @@ class WatermarkRepository(private val context: Context) {
      *  同一毫秒生成两个相同 id——编辑器字段列表以 id 为 key 直接崩溃。首个保留原 id，
      *  后续重复追加序号后缀；无重复原样返回（幂等）。挂在 update 与启动迁移双链上，
      *  已带脏数据的存量状态在加载时即被修复 */
-    private fun enforceUniqueFieldIds(state: WatermarkState): WatermarkState {
+    private fun enforceUniqueFieldIds(input: WatermarkState): WatermarkState {
+        val state = input.withNavigationField()
         if (state.fields.size == state.fields.map { it.id }.distinct().size) return state
         val seen = mutableSetOf<String>()
         return state.copy(
@@ -1407,7 +1411,7 @@ class WatermarkRepository(private val context: Context) {
 /** 简单服务定位器，避免引入 DI 框架 */
 class AppContainer(context: Context) {
     val repository = WatermarkRepository(context)
-    val locationSource = com.engcamera.location.LocationSource(context)
+    val locationSource = com.engcamera.location.LocationSource(context, repository.state)
 
     /** 音量键→快门：由相机页组合期间注册、离开时清空（编辑器/相册页不触发） */
     var volumeKeyHandler: (() -> Boolean)? = null

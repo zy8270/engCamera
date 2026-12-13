@@ -1,5 +1,6 @@
 package com.engcamera.watermark
 
+import com.engcamera.data.FieldType
 import com.engcamera.data.ImagePositionMode
 import com.engcamera.data.WatermarkField
 import kotlin.math.abs
@@ -21,6 +22,10 @@ internal fun rotateImageAnchor(x: Float, y: Float, degrees: Float): Pair<Float, 
     }
 
 internal fun WatermarkField.rotateFramePosition(delta: Float): WatermarkField {
+    if (type == FieldType.NAV_QR) {
+        val (x, y) = rotateImageAnchor(navPosition % 3 / 2f, navPosition / 3 / 2f, delta)
+        return copy(navPosition = (y * 2).roundToInt() * 3 + (x * 2).roundToInt())
+    }
     if (imagePosition == ImagePositionMode.BLOCK) return this
     val (x, y) = rotateImageAnchor(imageX, imageY, delta)
     return copy(imageX = x, imageY = y)

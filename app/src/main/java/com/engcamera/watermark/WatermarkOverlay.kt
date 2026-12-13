@@ -37,6 +37,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.engcamera.data.DynamicValues
+import com.engcamera.data.NavigationStamp
+import com.engcamera.data.navigationStamp
+import com.engcamera.data.hasVisibleFields
 import com.engcamera.data.WatermarkState
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -178,14 +181,23 @@ fun WatermarkOverlay(
         // 图片水印（v0.6.63）不参与文字块渲染，且拖动图片时 fields 每帧都变——
         // 必须从 key 里摘掉，否则拖图片会逐帧重渲整个水印块（卡顿）
         val textFieldsKey = remember(state.fields) {
-            state.fields.filter { it.type != com.engcamera.data.FieldType.IMAGE }
+            state.fields.filter { it.type.isText }
+        }
+        // 不将每秒刷新时间、锚点拖动纳入二维码的键；只为当前链接预热。
+        val stamp = remember(state.fields, dynamic.navigationFix) { state.navigationStamp(dynamic) }
+        val prepared by androidx.compose.runtime.produceState<NavigationStamp?>(null, stamp) {
+            val current = stamp ?: return@produceState
+            withContext(kotlinx.coroutines.Dispatchers.Default) {
+                NavigationQrRenderer.prepare(current.url, current.style)
+            }
+            value = current
         }
         val block = remember(
             textFieldsKey, state.style, effDynamic, widthPx, heightPx, scaleByShortSide, rotationDeg, webTick,
             // 品牌 logo（v0.6.16）：logo 位图参与渲染，切换/开关/换图都要重渲
             state.logoEnabled, state.logoFile,
         ) {
-            if (widthPx > 0) {
+            if (widthPx > 0 && textFieldsKey.any { it.enabled }) {
                 // 渐变底栏拉满模式：块宽覆盖当前旋转方向上的画面整边（横屏=高边）
                 val fullBar = WatermarkRenderer.isFullWidthBar(state)
                 val override = if (fullBar) {
@@ -242,12 +254,8 @@ fun WatermarkOverlay(
             // v0.6.63：图片字段不算"文字字段"——只有图片时不该弹齿轮占位
             // （齿轮画在锚点处，会正好压在默认居中的图片上）。
             // 没选图的图片字段视同关闭（否则它会挡住齿轮、画面上却什么都没有）
-            val hasTextFields = state.fields.any {
-                it.enabled && it.type != com.engcamera.data.FieldType.IMAGE
-            }
-            val anyEnabled = state.fields.any {
-                it.enabled && (it.type != com.engcamera.data.FieldType.IMAGE || it.imageFile.isNotBlank())
-            }
+            val hasTextFields = textFieldsKey.any { it.enabled }
+            val anyEnabled = state.hasVisibleFields(stamp)
             // 块相对图片需要文字几何。九宫格图片只使用画幅、旋转与重力方向。
             var blockDw = block?.contentW ?: 0
             var blockDh = block?.contentH ?: 0
@@ -742,36 +750,20 @@ fun WatermarkOverlay(
                 }
             }
         }
-        // 防伪码 + 品牌角标预览（v0.6.16 / v0.6.31）：防伪码只显示占位符 EngCameraRnzhy
-        // （真实码按成片画面内容算，拍照时才生成）；角标按 state.brandBadge 独立开关。
-        // 必须与烧录**同一套原生绘制**（同一函数/画笔/字号/留白/重力换算）才能所见即所得——
-        // 用 Compose Text 会因字号基准（sp vs px）与边距不同而位置样式都偏。
-        // 叠在最后 = 最上层，与烧录顺序一致（水印块拖到右下角时它们仍可见）。
-        // v0.6.57（用户需求 2026-12-05）：marksEnabled 是总开关，关掉后两个分开关都不生效
-        if (state.marksEnabled && (state.antiFake || state.brandBadge) && widthPx > 0 && heightPx > 0) {
-            // 角标位图在组合期取一次（current 会查表/解码），不能放进逐帧 draw lambda
-            val badgeBmp = remember(state.brandBadge, state.brandBadgeFile) {
-                if (state.brandBadge) {
+        // 只显示与当前坐标匹配的码。预热未完成时不保留上一地点的图案。
+        val visibleStamp = stamp?.takeIf { it == prepared }
+        val showMarks = state.marksEnabled && (state.antiFake || state.brandBadge)
+        if ((showMarks || visibleStamp != null) && widthPx > 0 && heightPx > 0) {
+            val badgeBmp = remember(showMarks, state.brandBadge, state.brandBadgeFile) {
+                if (showMarks && state.brandBadge) {
                     com.engcamera.util.BrandBadgeImage.current(state.brandBadgeFile)
-                } else {
-                    null
-                }
+                } else null
             }
-            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                // drawContext.canvas 是 Compose 的 Canvas，nativeCanvas 才是 android.graphics.Canvas
-                com.engcamera.util.BottomMarks.drawBottomCorner(
-                    this.drawContext.canvas.nativeCanvas,
-                    size.width.roundToInt(),
-                    size.height.roundToInt(),
-                    code = if (state.antiFake) com.engcamera.util.AntiCounterfeit.PLACEHOLDER else null,
-                    badgeImage = badgeBmp,
-                    rollDeg = gravityRollDeg,
-                    line1 = state.brandBadgeLine1,
-                    line2 = state.brandBadgeLine2,
-                    pill = state.brandBadgePill,
-                    badgeScale = state.brandBadgeScale,
-                    // v0.6.42：开关关闭时连内置文字角标也不画（以前 badgeImage=null 会画出来）
-                    badgeEnabled = state.brandBadge,
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize().clipToBounds()) {
+                WatermarkRenderer.drawFrameMarks(
+                    drawContext.canvas.nativeCanvas, size.width.roundToInt(), size.height.roundToInt(),
+                    state, com.engcamera.util.AntiCounterfeit.PLACEHOLDER, visibleStamp,
+                    roll = gravityRollDeg, badge = badgeBmp,
                 )
             }
         }

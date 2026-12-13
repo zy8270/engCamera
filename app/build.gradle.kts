@@ -18,8 +18,8 @@ android {
         applicationId = "com.engcamera"
         minSdk = 24
         targetSdk = 36
-        versionCode = 355
-        versionName = "0.6.64"
+        versionCode = 359
+        versionName = "0.6.65"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -87,6 +87,8 @@ dependencies {
 
     // 扫码通过猫头枪的本地服务完成。保留原先由 ML Kit 间接确定的 AndroidX 版本。
     implementation("androidx.fragment:fragment:1.3.6")
+    // 导航二维码离线编码，不依赖扫码服务。
+    implementation("com.google.zxing:core:3.5.4")
     // 定位
     implementation("com.google.android.gms:play-services-location:21.4.0")
 
