@@ -82,12 +82,8 @@ class ImageInteraction(
 /**
  * 图片水印层：按层级画一层图片。
  *
- * **水印块是母体**（用户 2026-12-08 定版）：「以水印为母体，优化图片整体的逻辑，
- * 不要再修了一个问题又恢复了另一个问题」。图片的偏移量存在块自身坐标系里，
- * 按块旋转角在**物理像素空间**里旋转 —— 横过来、倒过来，图片与块的相对位置逐像素不变。
- *
- * @param block 水印块落位（母体）；null = 只剩图片字段，用画面正中的虚拟块
- * @param above true=字段列表最上面那张（画在核心水印**之上**）；false=其余（画在核心水印之下）
+ * @param block 水印块的几何与取景框方向。旧图片按块偏移，九宫格图片独立定位。
+ * @param above 取景框定位图片和第一个字段在文字块上面。
  *
  * ⚠ 手势块**不能**以 [interaction] 作 pointerInput 的 key：点选会立刻重建
  * ImageInteraction（宿主 remember(selectedId)），key 一变手势协程就重启，
@@ -116,7 +112,7 @@ internal fun ImageWatermarkLayer(
 ) {
     if (widthPx <= 0 || heightPx <= 0) return
     val items = ImageWatermark.imageFields(state)
-    val list = if (above) items.filter { it.first == 0 } else items.filter { it.first != 0 }
+    val list = items.filter { (index, field) -> ImageWatermark.aboveBlock(index, field) == above }
     if (list.isEmpty()) return
     val interactionNow by rememberUpdatedState(interaction)
     val blockNow by rememberUpdatedState(block)
@@ -159,7 +155,7 @@ internal fun ImageWatermarkLayer(
                             // 直接捕获 `p`，闭包会永远停在**创建那一刻**的旧几何——手指一按下去
                             // 图片就跳到很早以前的旧位置。必须用 rememberUpdatedState 再在
                             // awaitFirstDown 之后读，拿到的才是当前值。
-                            .pointerInput(f.id) {
+                            .pointerInput(f.id, widthPx, heightPx, sizeBasis) {
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
                                     down.consume()
@@ -197,8 +193,7 @@ internal fun ImageWatermarkLayer(
                                             val rawCy = startPlacement.cy + total.y
                                             val cx = rawCx.coerceIn(0f, widthPx.toFloat())
                                             val cy = rawCy.coerceIn(0f, heightPx.toFloat())
-                                            // 屏幕系中心 → 块内归一化偏移（存储语义）。
-                                            // 反解在块坐标系里做，与持机方向无关
+                                            // 按图像各自的坐标模式反解。已有九宫格定位的图转为自由拖动。
                                             act.onChange(
                                                 ImageWatermark.fieldFromCenter(
                                                     field = startField,
@@ -295,7 +290,7 @@ internal fun ImageSelectionChrome(
                 .graphicsLayer { rotationZ = -p.rotation }
                 .clip(CircleShape)
                 .background(Color(0xF2E53935))
-                .pointerInput(f.id) {
+                .pointerInput(f.id, widthPx, heightPx, sizeBasis) {
                     // 手写点按（不用 clickable）：down 时先告诉宿主「落在手柄上」，
                     // 否则页根观察器抬手就把选中框收走，二次确认弹窗还没出来框就没了。
                     // 仍按 clickable 的语义判点击：位移超过 touchSlop 或按住过久都不算。
@@ -343,7 +338,7 @@ internal fun ImageSelectionChrome(
                 .clip(CircleShape)
                 .background(Color(0xF2FFFFFF))
                 .onGloballyPositioned { c -> handleCoords = c }
-                .pointerInput(f.id) {
+                .pointerInput(f.id, widthPx, heightPx, sizeBasis) {
                     // 单一手势源：拖动=旋转+缩放，快速双击=角度归零。
                     // （tap 与 drag 两个检测器叠在同一节点会互相吞事件，项目已有教训）
                     //
@@ -516,7 +511,7 @@ internal fun ImageSelectionChrome(
                         // 单一手势源（项目既有教训：clickable + 别的检测器叠同一节点会互吞）：
                         // 按下先 onTouch 占位——否则页根观察器在抬手时把选中框收走，
                         // 「不再提示」还没点完气泡就没了。判点击语义同红 X。
-                        .pointerInput(f.id) {
+                        .pointerInput(f.id, widthPx, heightPx, sizeBasis) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 down.consume()

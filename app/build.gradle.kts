@@ -18,8 +18,8 @@ android {
         applicationId = "com.engcamera"
         minSdk = 24
         targetSdk = 36
-        versionCode = 349
-        versionName = "0.6.63"
+        versionCode = 354
+        versionName = "0.6.64"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -85,8 +85,8 @@ dependencies {
     implementation("androidx.camera:camera-video:$camerax")
     implementation("androidx.camera:camera-effects:$camerax")
 
-    // 扫码（离线内嵌版）
-    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // 扫码通过猫头枪的本地服务完成。保留原先由 ML Kit 间接确定的 AndroidX 版本。
+    implementation("androidx.fragment:fragment:1.3.6")
     // 定位
     implementation("com.google.android.gms:play-services-location:21.4.0")
 

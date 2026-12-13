@@ -11,13 +11,11 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,18 +25,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -53,11 +47,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.engcamera.data.DynamicValues
 import com.engcamera.data.ProjectGroupEntry
 import com.engcamera.data.ProjectGroups
 import com.engcamera.i18n.I18n
@@ -68,6 +63,7 @@ import kotlinx.coroutines.flow.StateFlow
 interface ProjectGroupHandler {
     val projects: StateFlow<ProjectGroups>
     fun selectProject(id: String)
+    fun reorderProjects(ids: List<String>)
 
     /** nameEdited=用户改过预填名（配合"新建工程标题联动"开关，工程名写入新工程标题） */
     fun createProject(name: String, nameEdited: Boolean = false): String
@@ -78,22 +74,12 @@ interface ProjectGroupHandler {
     fun resetProjects(ids: Set<String>)
 }
 
-/**
- * 工程组选择器：屏幕居中弹出（遮罩淡入+面板滑入）。
- *
- * 两套布局（v0.6.37 重新梳理，用户反馈 2026-11-18「界面不和谐」）：
- * - **普通模式**：每行=名称+「当前」徽标+重命名；点行切换工程并关闭面板。
- *   头部右侧只有「新建」一个动作，副标题提示「长按多选」。
- * - **多选模式**（长按任意行进入，自动勾上该行）：行首出现勾选框，点行=勾选/取消，
- *   头部右侧换成「取消」退出多选，底部出现「重置 / 删除」操作条。
- *
- * 行高与左右内边距统一（水平 14dp），保证文字不贴卡片边缘；
- * 面板高度改为「随内容自适应 + 上限 62% 屏高」，工程少时不再留大片空白。
- */
+/** 相机页与编辑器共用同一份工程顺序和水印配置。 */
 @Composable
 fun ProjectGroupSelector(
     visible: Boolean,
     handler: ProjectGroupHandler,
+    dynamic: DynamicValues,
     onDismiss: () -> Unit,
 ) {
     val groups by handler.projects.collectAsState()
@@ -131,14 +117,15 @@ fun ProjectGroupSelector(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // 面板最高占 62% 屏高（工程多时可滚动，工程少时随内容收缩）
-        val maxPanelHeight = maxHeight * 0.62f
+        val maxPanelHeight = maxHeight * 0.78f
+        // 用固定的短距离替代整块面板高度，工程数增多时滑动速度也保持一致。
+        val lift = with(LocalDensity.current) { 28.dp.roundToPx() }
 
         // 遮罩：独立淡入淡出
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn(tween(240)),
-            exit = fadeOut(tween(200)),
+            enter = fadeIn(tween(170)),
+            exit = fadeOut(tween(150)),
         ) {
             Box(
                 Modifier
@@ -151,15 +138,15 @@ fun ProjectGroupSelector(
         // 面板：居中圆角+阴影，从底部滑入
         AnimatedVisibility(
             visible = visible,
-            enter = slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it } +
-                fadeIn(tween(240)),
-            exit = slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it } +
-                fadeOut(tween(200)),
+            enter = slideInVertically(tween(210, easing = FastOutSlowInEasing)) { lift } +
+                fadeIn(tween(160)),
+            exit = slideOutVertically(tween(150, easing = FastOutSlowInEasing)) { lift } +
+                fadeOut(tween(140)),
             modifier = Modifier.align(Alignment.Center),
         ) {
             Surface(
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
+                    .fillMaxWidth(0.94f)
                     .heightIn(max = maxPanelHeight),
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -169,56 +156,42 @@ fun ProjectGroupSelector(
                     ProjectGroupHeader(
                         selectionMode = selectionMode,
                         selectedCount = pendingDelete.size,
+                        onEnterSelection = { selectionMode = true },
                         onExitSelection = { exitSelection() },
                         onCreate = { showCreate = true },
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                    LazyColumn(
-                        // weight(fill=false)：工程少时按内容收缩，不撑满整个面板
+                    // 同次打开时各卡片使用同一时刻的定位、时间和天气，避免逐秒重绘整屏。
+                    val previewDynamic = remember { dynamic }
+                    ProjectGrid(
                         modifier = Modifier.weight(1f, fill = false),
-                        // 水平 6dp + 行内 14dp = 20dp，与头部标题左缘对齐（视觉一条竖线）
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        items(groups.projects.size, key = { groups.projects[it].id }) { i ->
-                            val entry = groups.projects[i]
-                            val active = entry.id == groups.current
-                            val checked = entry.id in pendingDelete
-                            ProjectRow(
-                                entry = entry,
-                                active = active,
-                                selectionMode = selectionMode,
-                                checked = checked,
-                                onToggleCheck = { on ->
-                                    pendingDelete =
-                                        if (on) pendingDelete + entry.id else pendingDelete - entry.id
-                                },
-                                onSelect = {
-                                    if (selectionMode) {
-                                        // 多选模式里点行=勾选/取消（用户拍板 2026-11-18）
-                                        pendingDelete = if (checked) {
-                                            pendingDelete - entry.id
-                                        } else {
-                                            pendingDelete + entry.id
-                                        }
-                                    } else {
-                                        handler.selectProject(entry.id)
-                                        onDismiss()
-                                    }
-                                },
-                                onLongPress = {
-                                    // 长按=进入多选并勾上长按的这行（默认不显示勾选框）
-                                    selectionMode = true
-                                    pendingDelete = pendingDelete + entry.id
-                                },
-                                onRename = {
-                                    renameTarget = entry
-                                    showRename = true
-                                },
-                            )
-                        }
-                    }
+                        groups = groups,
+                        dynamic = previewDynamic,
+                        selectionMode = selectionMode,
+                        selectedIds = pendingDelete,
+                        onMove = handler::reorderProjects,
+                        onSelect = { entry ->
+                            if (selectionMode) {
+                                pendingDelete = if (entry.id in pendingDelete) {
+                                    pendingDelete - entry.id
+                                } else {
+                                    pendingDelete + entry.id
+                                }
+                            } else {
+                                handler.selectProject(entry.id)
+                                onDismiss()
+                            }
+                        },
+                        onLongPress = { entry ->
+                            selectionMode = true
+                            pendingDelete = pendingDelete + entry.id
+                        },
+                        onRename = { entry ->
+                            renameTarget = entry
+                            showRename = true
+                        },
+                    )
 
                     // 底部操作条：仅多选模式出现（普通模式没有任何批量动作，不占空间）
                     AnimatedVisibility(
@@ -385,15 +358,11 @@ fun ProjectGroupSelector(
     }
 }
 
-/**
- * 面板头部：左侧标题+副标题，右侧动作随模式切换。
- * 普通模式=「新建」胶囊；多选模式=「取消」（退出多选）。
- * 不再把取消/重置/新建三个按钮并排挤在一行（用户反馈 2026-11-18 视觉不和谐）。
- */
 @Composable
 private fun ProjectGroupHeader(
     selectionMode: Boolean,
     selectedCount: Int,
+    onEnterSelection: () -> Unit,
     onExitSelection: () -> Unit,
     onCreate: () -> Unit,
 ) {
@@ -412,12 +381,10 @@ private fun ProjectGroupHeader(
             )
             Spacer(Modifier.height(3.dp))
             Text(
-                // 副标题去掉数量前缀（v0.6.37）：带「N 个工程」时英文在窄面板里被截成
-                // "long-press to…"，中文也挤。数量不是关键信息，操作提示才是
                 if (selectionMode) {
-                    I18n.t("已选 {n} 个 · 点行勾选").replace("{n}", "$selectedCount")
+                    I18n.t("已选 {n} 个 · 点按勾选").replace("{n}", "$selectedCount")
                 } else {
-                    I18n.t("点名称切换工程，长按可多选")
+                    I18n.t("点按切换 · 长按拖动排序")
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -429,6 +396,7 @@ private fun ProjectGroupHeader(
         if (selectionMode) {
             TextButton(onClick = onExitSelection) { Text(I18n.t("取消")) }
         } else {
+            TextButton(onClick = onEnterSelection) { Text(I18n.t("多选")) }
             Surface(
                 onClick = onCreate,
                 shape = RoundedCornerShape(50),
@@ -468,8 +436,7 @@ private fun SelectionActionBar(
     Row(
         Modifier
             .fillMaxWidth()
-            // 左右 6dp 与列表卡片外缘对齐（列表 contentPadding 6dp），底部 12dp 收口
-            .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 12.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Surface(
@@ -526,91 +493,6 @@ private fun SelectionActionBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-    }
-}
-
-/**
- * 单行工程：勾选框（仅多选模式）| 名称 | 「当前」徽标 | 重命名。
- *
- * 布局要点（v0.6.37，用户反馈 2026-11-18「文字左边贴着背景」）：
- * - 水平内边距统一 14dp（原来只有 2dp，没勾选框时文字几乎压在卡片圆角上）
- * - 普通行不铺背景，只有「当前」/「勾选」两态才上色——减少满屏色块更清爽
- * - 行高由垂直 12dp 内边距 + 单行文字撑出，与勾选框（48dp 触摸区）居中对齐
- */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-private fun ProjectRow(
-    entry: ProjectGroupEntry,
-    active: Boolean,
-    selectionMode: Boolean,
-    checked: Boolean,
-    onToggleCheck: (Boolean) -> Unit,
-    onSelect: () -> Unit,
-    onLongPress: () -> Unit,
-    onRename: () -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                when {
-                    checked -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-                    active -> MaterialTheme.colorScheme.secondaryContainer
-                    // 普通行也铺一层卡片底（比面板底色高一档），
-                    // 让每一行都看得出是独立条目而不是一片空白（用户反馈「不和谐」）
-                    else -> MaterialTheme.colorScheme.surfaceContainerHighest
-                },
-            )
-            // 长按进入多选（勾选框默认不显示）
-            .combinedClickable(onClick = onSelect, onLongClick = onLongPress)
-            .padding(start = if (selectionMode) 4.dp else 14.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (selectionMode) {
-            Checkbox(
-                checked = checked,
-                onCheckedChange = onToggleCheck,
-                modifier = Modifier.padding(end = 2.dp),
-            )
-        }
-        Text(
-            entry.name,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-            color = when {
-                checked -> MaterialTheme.colorScheme.onErrorContainer
-                active -> MaterialTheme.colorScheme.onSecondaryContainer
-                else -> MaterialTheme.colorScheme.onSurface
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 14.dp),
-        )
-        if (active) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.primary,
-            ) {
-                Text(
-                    I18n.t("当前"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-        }
-        IconButton(onClick = onRename) {
-            Icon(
-                Icons.Default.Edit,
-                contentDescription = I18n.t("重命名") + entry.name,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
         }
     }
 }

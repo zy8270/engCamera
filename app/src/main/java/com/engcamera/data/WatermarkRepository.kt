@@ -15,7 +15,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -68,13 +70,15 @@ class WatermarkRepository(private val context: Context) {
     private val lensLockKey = booleanPreferencesKey("lens_locked")
     private val collageKey = stringPreferencesKey("collage_v1") // 拼图设置（v0.6.19）
     // 画质记忆（v0.6.26，用户反馈 2026-11-15「每次启动拍照画质都被重置成最高」）：
-    // 按 label 存（分辨率字符串跨重启稳定），空串 = 未设置过（首次启动仍落最高档）
+    // 照片存传感器尺寸，录像存档位（兼容原分辨率字符串），切换画面比例不改变用户选档。
+    private val frameRatioKey = stringPreferencesKey("capture_frame_ratio")
     private val photoQualityKey = stringPreferencesKey("photo_quality_label")
     private val videoQualityKey = stringPreferencesKey("video_quality_label")
     // 全屏水印（v0.6.55，用户需求 2026-12-04）：全局一份、不分工程组
     private val fullScreenWatermarkKey = stringPreferencesKey("full_screen_watermark_v1")
-    // 位置搜索历史（v0.6.55，用户需求 2026-12-04）：最近搜索的地点文本，最多 20 条
-    private val placeSearchHistoryKey = stringPreferencesKey("place_search_history_v1")
+    // v1 只保存文本，首次增删时迁移为带结构化地址的 v2。
+    private val legacyPlaceHistoryKey = stringPreferencesKey("place_search_history_v1")
+    private val placeSearchHistoryKey = stringPreferencesKey("place_search_history_v2")
     // 确认页水印编辑引导气泡「不再提示」（v0.6.56，用户需求 2026-12-05）
     private val editHintDismissedKey = booleanPreferencesKey("confirm_edit_hint_dismissed")
     // 图片水印「旋转缩放」拉杆的引导气泡「不再提示」（v0.6.62，用户需求 2026-12-09）
@@ -180,31 +184,26 @@ class WatermarkRepository(private val context: Context) {
         }
     }
 
-    /**
-     * 位置搜索历史（v0.6.55，用户需求 2026-12-04）：最近选中的地点，最多 20 条、新在前。
-     * 输入框为空时弹窗展示，右侧圆形 X 逐条删除。
-     */
-    private val _placeSearchHistory = MutableStateFlow<List<String>>(emptyList())
-    val placeSearchHistory: StateFlow<List<String>> = _placeSearchHistory.asStateFlow()
+    /** 复用历史时按当前的地址层级重新拼装，旧版记录和手输地址保留原文。 */
+    private val _placeSearchHistory = MutableStateFlow<List<PlaceHistoryEntry>>(emptyList())
+    val placeSearchHistory: StateFlow<List<PlaceHistoryEntry>> = _placeSearchHistory.asStateFlow()
 
-    fun rememberPlaceSearch(text: String) {
-        val t = text.trim()
-        if (t.isEmpty()) return
-        val next = (listOf(t) + _placeSearchHistory.value.filter { it != t }).take(20)
-        _placeSearchHistory.value = next
-        scope.launch {
-            context.appDataStore.edit {
-                it[placeSearchHistoryKey] = json.encodeToString(next)
-            }
-        }
+    fun rememberPlaceSearch(entry: PlaceHistoryEntry) {
+        if (entry.text.isBlank()) return
+        savePlaceHistory(entry.prependTo(_placeSearchHistory.value))
     }
 
-    fun removePlaceSearch(text: String) {
-        val next = _placeSearchHistory.value.filter { it != text }
-        _placeSearchHistory.value = next
+    fun removePlaceSearch(entry: PlaceHistoryEntry) {
+        savePlaceHistory(_placeSearchHistory.value - entry)
+    }
+
+    private fun savePlaceHistory(entries: List<PlaceHistoryEntry>) {
+        _placeSearchHistory.value = entries
         scope.launch {
             context.appDataStore.edit {
-                it[placeSearchHistoryKey] = json.encodeToString(next)
+                // 快速连续删除时，始终落盘最新列表。
+                it[placeSearchHistoryKey] = json.encodeToString(_placeSearchHistory.value)
+                it.remove(legacyPlaceHistoryKey)
             }
         }
     }
@@ -328,7 +327,7 @@ class WatermarkRepository(private val context: Context) {
                     .onSuccess { _fieldHistory.value = it }
             }
             val cols = context.appDataStore.data.first()[columnsKey] ?: 4
-            _galleryColumns.value = cols.coerceIn(3, 5)
+            _galleryColumns.value = cols.coerceIn(3, 6)
             _saveOriginal.value = context.appDataStore.data.first()[saveOriginalKey] ?: false
             _createTitleFromName.value = context.appDataStore.data.first()[createTitleFromNameKey] ?: true
             _editorBackdrop.value = context.appDataStore.data.first()[editorBackdropKey] ?: true
@@ -365,11 +364,10 @@ class WatermarkRepository(private val context: Context) {
                         FullScreenWatermarkStore.set(it)
                     }
             }
-            // 位置搜索历史（v0.6.55）
-            context.appDataStore.data.first()[placeSearchHistoryKey]?.let { raw ->
-                runCatching { json.decodeFromString<List<String>>(raw) }
-                    .getOrNull()?.let { _placeSearchHistory.value = it }
-            }
+            val placePrefs = context.appDataStore.data.first()
+            _placeSearchHistory.value = PlaceHistoryEntry.restore(
+                json, placePrefs[placeSearchHistoryKey], placePrefs[legacyPlaceHistoryKey],
+            )
             // 确认页编辑引导气泡「不再提示」（v0.6.56）
             _editHintDismissed.value =
                 context.appDataStore.data.first()[editHintDismissedKey] ?: false
@@ -718,7 +716,7 @@ class WatermarkRepository(private val context: Context) {
 
     /** 当前工程的 state 槽位与 state 流保持一致（切换/编辑后都调用） */
     private fun syncCurrentProject(state: WatermarkState) {
-        _projects.value = _projects.value.let { g ->
+        _projects.update { g ->
             g.copy(
                 projects = g.projects.map { if (it.id == g.current) it.copy(state = state) else it },
             )
@@ -726,19 +724,28 @@ class WatermarkRepository(private val context: Context) {
     }
 
     // ---------- 工程组 ----------
+    /** 放手时只保存一次排序。排序不切换当前工程，也不重写当前水印。 */
+    fun reorderProjects(ids: List<String>) {
+        while (true) {
+            val before = _projects.value
+            val next = before.reorderedProjects(ids)
+            if (next === before) return
+            if (_projects.compareAndSet(before, next)) break
+        }
+        scope.launch {
+            // 与其他工程操作串行进入 DataStore 后读最新值，避免较旧的写入覆盖后续排序。
+            context.appDataStore.edit { it[projectsKey] = json.encodeToString(_projects.value) }
+        }
+    }
+
     /** 切换工程：水印内容整体换为目标工程的数据 */
     fun selectProject(id: String) {
         val g = _projects.value
         val entry = g.projects.firstOrNull { it.id == id } ?: return
         syncCurrentProject(_state.value)
         _state.value = entry.state
-        _projects.value = g.copy(current = id)
-        scope.launch {
-            context.appDataStore.edit {
-                it[stateKey] = json.encodeToString(entry.state)
-                it[projectsKey] = json.encodeToString(_projects.value)
-            }
-        }
+        _projects.update { it.copy(current = id) }
+        scope.launch { persistStateToDisk() }
     }
 
     /** 新建工程：复制当前工程的水印（新工地通常与旧工地相近，改名微调即用）。
@@ -784,21 +791,14 @@ class WatermarkRepository(private val context: Context) {
         if (remaining.isEmpty()) {
             remaining = listOf(ProjectGroupEntry("default", "默认工程", WatermarkState()))
         }
-        var nextState = _state.value
         var nextCurrent = g.current
         if (remaining.none { it.id == g.current }) {
             nextCurrent = remaining.first().id
-            nextState = remaining.first().state
-            _state.value = nextState
+            _state.value = remaining.first().state
         }
         g = g.copy(current = nextCurrent, projects = remaining)
         _projects.value = g
-        scope.launch {
-            context.appDataStore.edit {
-                it[stateKey] = json.encodeToString(nextState)
-                it[projectsKey] = json.encodeToString(g)
-            }
-        }
+        scope.launch { persistStateToDisk() }
     }
 
     fun setVolumeShutter(value: Boolean) {
@@ -940,6 +940,23 @@ class WatermarkRepository(private val context: Context) {
         _lensLocked.value = value
         scope.launch {
             context.appDataStore.edit { it[lensLockKey] = value }
+        }
+    }
+
+    /** 拍摄比例独立于工程、镜头和画质。旧版本或未知值使用原来的 3:4。 */
+    suspend fun readFrameRatio(): FrameRatio {
+        val saved = try {
+            context.appDataStore.data.first()[frameRatioKey]
+        } catch (_: java.io.IOException) {
+            null
+        }
+        return FrameRatio.entries.firstOrNull { it.name == saved } ?: FrameRatio.STANDARD
+    }
+
+    fun rememberFrameRatio(ratio: FrameRatio) {
+        // 在调用线程顺序入队，避免快速切换时较旧的值最后落盘。
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            context.appDataStore.edit { it[frameRatioKey] = ratio.name }
         }
     }
 
@@ -1394,4 +1411,24 @@ class AppContainer(context: Context) {
 
     /** 音量键→快门：由相机页组合期间注册、离开时清空（编辑器/相册页不触发） */
     var volumeKeyHandler: (() -> Boolean)? = null
+}
+
+/** 同一地点切换显示层级仍算一条，同名异址则分别保留。 */
+@Serializable
+data class PlaceHistoryEntry(val text: String, val parts: AddressParts? = null) {
+    fun prependTo(history: List<PlaceHistoryEntry>): List<PlaceHistoryEntry> =
+        (listOf(this) + history.filterNot {
+            if (it.parts != null) it.parts == parts else it.text == text
+        }).take(20)
+
+    companion object {
+        fun restore(json: Json, raw: String?, legacy: String?): List<PlaceHistoryEntry> =
+            runCatching {
+                when {
+                    raw != null -> json.decodeFromString<List<PlaceHistoryEntry>>(raw)
+                    legacy != null -> json.decodeFromString<List<String>>(legacy).map { PlaceHistoryEntry(it) }
+                    else -> emptyList()
+                }.filter { it.text.isNotBlank() }.distinct().take(20)
+            }.getOrDefault(emptyList())
+    }
 }

@@ -26,6 +26,7 @@ import com.engcamera.data.TemplateBackend
 import com.engcamera.data.WatermarkState
 import com.engcamera.data.WatermarkTemplates
 import com.engcamera.watermark.WatermarkRenderer
+import com.engcamera.watermark.rotateFramePosition
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -147,7 +148,11 @@ object VideoWatermarker {
             val delta = ((rollAt(atMs) - startRoll) % 360 + 360) % 360
             if (delta == 0) return state
             val (ax, ay) = WatermarkRenderer.rotateAnchor(state.anchorX, state.anchorY, delta.toFloat())
-            return state.copy(anchorX = ax, anchorY = ay)
+            return state.copy(
+                anchorX = ax,
+                anchorY = ay,
+                fields = state.fields.map { it.rotateFramePosition(delta.toFloat()) },
+            )
         }
         fun rotAt(atMs: Long): Float =
             if (hasRotation && state.followGravity) {

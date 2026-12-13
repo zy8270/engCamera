@@ -31,7 +31,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -49,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,7 +76,10 @@ import com.engcamera.data.WatermarkState
 import com.engcamera.data.WatermarkStyle
 import com.engcamera.data.WatermarkTemplate
 import com.engcamera.ui.theme.ChromeScrim
-import com.engcamera.watermark.WatermarkRenderer
+import com.engcamera.ui.Disclosure
+import com.engcamera.ui.disclosureArrow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.engcamera.watermark.WebTemplateRenderer
 import kotlin.math.roundToInt
 import com.engcamera.i18n.I18n
@@ -135,8 +138,8 @@ fun TemplateSelector(
         // 遮罩：独立淡入淡出
         androidx.compose.animation.AnimatedVisibility(
             visible = visible,
-            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240)),
-            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)),
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)),
         ) {
             Box(
                 Modifier
@@ -148,11 +151,11 @@ fun TemplateSelector(
         androidx.compose.animation.AnimatedVisibility(
             visible = visible,
             enter = androidx.compose.animation.slideInVertically(
-                androidx.compose.animation.core.tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-            ) { it } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240)),
+                androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            ) { it / 10 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)),
             exit = androidx.compose.animation.slideOutVertically(
-                androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-            ) { it } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)),
+                androidx.compose.animation.core.tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            ) { it / 10 } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)),
             modifier = Modifier.align(Alignment.Center),
         ) {
             Surface(
@@ -375,11 +378,17 @@ private fun TemplateThumb(template: WatermarkTemplate, modifier: Modifier) {
             // max-width 内容挤成窄竖条（用户反馈"预览宽度窄过了"）
             val webWidth = 1080
             val tick by WebTemplateRenderer.tick.collectAsState()
-            val key = WebTemplateRenderer.cacheKey(fakeState, template, SAMPLE_DYNAMIC, webWidth)
+            val key = remember(fakeState, template) {
+                WebTemplateRenderer.cacheKey(fakeState, template, SAMPLE_DYNAMIC, webWidth)
+            }
             // 内存缓存优先；miss 时先显磁盘缓存的上次渲染结果（秒开，避免选择器开一片空白），
             // 后台渲染完成后 tick 重组自动换新图并覆盖写盘
             val bmp = remember(key, tick) { WebTemplateRenderer.current(key) }
-            val diskBmp = remember(template.id) { WebTemplateRenderer.loadThumb(context, template.id) }
+            val diskBmp by produceState<android.graphics.Bitmap?>(null, key, bmp == null) {
+                value = if (bmp == null) {
+                    withContext(Dispatchers.IO) { WebTemplateRenderer.loadThumb(context, template.id) }
+                } else null
+            }
             LaunchedEffect(key) {
                 if (WebTemplateRenderer.current(key) == null) {
                     WebTemplateRenderer.warmAsync(
@@ -409,28 +418,16 @@ private fun TemplateThumb(template: WatermarkTemplate, modifier: Modifier) {
                 }
             }
         } else {
-            val block = remember(fakeState, widthPx) {
-                WatermarkRenderer.render(fakeState, widthPx, SAMPLE_DYNAMIC)
-            }
-            // 块按真实 maxWidthRatio 渲染（形状/换行与成片一致），显示时 Fit 等比放大到
-            // 贴满窗格可用边并居中：横向块贴宽、纵向块贴高，只放大不变形（用户拍板 2026-10-14）
-            // 液态玻璃：无采样源，先垫占位玻璃卡（淡底+描边）示意卡片范围
-            if (fakeState.style.layout == "LIQUID_GLASS" && block.width > 1) {
-                val card = remember(fakeState.style, widthPx, block.width, block.height) {
-                    runCatching {
-                        WatermarkRenderer.renderGlassCard(
-                            fakeState, widthPx, block.width, block.height, null, placeholder = true,
-                        )
-                    }.getOrNull()
-                }
-                card?.let {
-                    Image(
-                        bitmap = it.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+            // 首屏多张缩略图一起进入时不要在滑入动画里同步绘制。
+            val block = rememberEditorPreview(fakeState, widthPx, SAMPLE_DYNAMIC)
+                ?: return@BoxWithConstraints
+            block.glass?.let {
+                Image(
+                    bitmap = it.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
             Image(
                 bitmap = block.bitmap.asImageBitmap(),
@@ -489,13 +486,21 @@ private fun GroupHeader(
         )
         Spacer(Modifier.width(6.dp))
         Icon(
-            if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+            Icons.Default.ExpandMore,
             contentDescription = if (expanded) I18n.t("收起 {t}").replace("{t}", title) else I18n.t("展开 {t}").replace("{t}", title),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(20.dp).disclosureArrow(expanded),
         )
     }
 }
+
+// 记录点四个子选项（大小/左边距/光晕/颜色）不单独平铺，收进"记录点"组内嵌套渲染
+private val recSubKeys = setOf("recDotSize", "recDotOffset", "recGlow", "recDotColor")
+// 阴影四拉杆（大小/扩散/透明度/垂直偏移）收进"文字阴影"折叠组（v171）
+private val shadowSubKeys = setOf("textShadow", "shadowSpread", "shadowAlpha", "shadowOffsetY")
+// 放射阴影五拉杆（今日·打卡/打卡1）收进"背景阴影"折叠组（v251 用户需求）
+private val softShadowSubKeys =
+    setOf("softShadowW", "softShadowH", "softShadowAlpha", "softShadowSpread", "softShadowColor")
 
 /** 模板选项编辑卡（默认折叠，点头展开）：水印位置 9 宫格排首位；颜色=统一色板+彩虹自由取色，数值=滑杆 */
 @Composable
@@ -522,17 +527,10 @@ fun TemplateOptionsCard(
                 expanded,
                 Modifier.padding(horizontal = 12.dp),
             ) { expanded = !expanded }
-            androidx.compose.animation.AnimatedVisibility(visible = expanded) {
+            Disclosure(expanded) {
                 Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
                     // 水印位置+整体透明度折叠组（v263 用户需求：透明度低频，收进折叠栏默认隐藏）
                     PositionOptionRow(anchorX, anchorY, onAnchor, style, onScalar)
-                    // 记录点四个子选项（大小/左边距/光晕/颜色）不单独平铺，收进"记录点"组内嵌套渲染
-                    val recSubKeys = setOf("recDotSize", "recDotOffset", "recGlow", "recDotColor")
-                    // 阴影四拉杆（大小/扩散/透明度/垂直偏移）收进"文字阴影"折叠组（v171）
-                    val shadowSubKeys = setOf("textShadow", "shadowSpread", "shadowAlpha", "shadowOffsetY")
-                    // 放射阴影五拉杆（今日·打卡/打卡1）收进"背景阴影"折叠组（v251 用户需求）
-                    val softShadowSubKeys =
-                        setOf("softShadowW", "softShadowH", "softShadowAlpha", "softShadowSpread", "softShadowColor")
                     var recGroupOpen by remember(template.id) { mutableStateOf(false) }
                     template.options.forEach { opt ->
                         when {
@@ -561,7 +559,7 @@ fun TemplateOptionsCard(
                                         onCheckedChange = { onSwitch(opt.key, it) },
                                     )
                                 }
-                                androidx.compose.animation.AnimatedVisibility(visible = recGroupOpen) {
+                                Disclosure(recGroupOpen) {
                                     Column(Modifier.padding(start = 12.dp)) {
                                         template.options.firstOrNull { it.key == "recDotSize" }
                                             ?.let { SliderOptionRow(it, style, onScalar) }
@@ -624,11 +622,11 @@ fun TemplateOptionsCard(
                         ) Spacer(Modifier.height(6.dp))
                     }
                     // 液态玻璃库背景参数折叠组（默认收起，用户拍板 2026-10-16）
-                    val bgOpts = template.options.filter { it.key.startsWith("glass") }
+                    val bgOpts = remember(template.options) { template.options.filter { it.key.startsWith("glass") } }
                     if (bgOpts.isNotEmpty()) {
                         var bgOpen by remember(template.id) { mutableStateOf(false) }
                         GroupHeader(I18n.t("背景选项"), bgOpen) { bgOpen = !bgOpen }
-                        androidx.compose.animation.AnimatedVisibility(visible = bgOpen) {
+                        Disclosure(bgOpen) {
                             Column {
                                 bgOpts.forEach { bgOpt ->
                                     SliderOptionRow(bgOpt, style, onScalar)
@@ -638,12 +636,12 @@ fun TemplateOptionsCard(
                         }
                     }
                     // 文字阴影四拉杆折叠组（默认收起，用户拍板 2026-10-16）
-                    val shadowOpts = template.options.filter { it.key in shadowSubKeys }
+                    val shadowOpts = remember(template.options) { template.options.filter { it.key in shadowSubKeys } }
                     if (shadowOpts.isNotEmpty()) {
                         var shadowOpen by remember(template.id) { mutableStateOf(false) }
                         Spacer(Modifier.height(6.dp))
                         GroupHeader(I18n.t("文字阴影"), shadowOpen) { shadowOpen = !shadowOpen }
-                        androidx.compose.animation.AnimatedVisibility(visible = shadowOpen) {
+                        Disclosure(shadowOpen) {
                             Column {
                                 shadowOpts.forEach { shOpt ->
                                     SliderOptionRow(shOpt, style, onScalar)
@@ -653,12 +651,12 @@ fun TemplateOptionsCard(
                         }
                     }
                     // 背景放射阴影五拉杆折叠组（今日·打卡/打卡1，默认收起，用户需求 2026-10-31 v251）
-                    val softOpts = template.options.filter { it.key in softShadowSubKeys }
+                    val softOpts = remember(template.options) { template.options.filter { it.key in softShadowSubKeys } }
                     if (softOpts.isNotEmpty()) {
                         var softOpen by remember(template.id) { mutableStateOf(false) }
                         Spacer(Modifier.height(6.dp))
                         GroupHeader(I18n.t("背景阴影"), softOpen) { softOpen = !softOpen }
-                        androidx.compose.animation.AnimatedVisibility(visible = softOpen) {
+                        Disclosure(softOpen) {
                             Column {
                                 softOpts.forEach { soOpt ->
                                     when (soOpt.kind) {
@@ -711,7 +709,7 @@ private fun PositionOptionRow(
     Column {
         // 整体透明度收进本折叠组（v263 用户需求：低频操作默认收起）
         GroupHeader(I18n.t("水印位置与透明度"), open) { open = !open }
-        androidx.compose.animation.AnimatedVisibility(visible = open) {
+        Disclosure(open) {
             Column(
                 Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,

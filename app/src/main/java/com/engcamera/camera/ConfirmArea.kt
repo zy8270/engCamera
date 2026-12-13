@@ -1,5 +1,8 @@
 package com.engcamera.camera
 
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -17,7 +20,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,11 +46,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +60,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -76,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.WatermarkState
 import com.engcamera.i18n.I18n
+import com.engcamera.ui.Disclosure
 import com.engcamera.ui.theme.LocalAppDarkTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -88,8 +92,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * 拍照后确认区（v193，用户拍板 2026-10-16）：绿描边外圈 + 照片缩小贴边显示，
- * 手势标注（箭头/矩形/笔刷/文字），右上角逐笔撤销；水印以快门瞬间冻结的状态
+ * 拍照后确认区：圆角框贴合照片，支持手势标注（箭头/矩形/笔刷/文字）和
+ * 右下角逐笔撤销。水印以快门瞬间冻结的状态
  * 叠加显示（时间/位置定格，v195）。层级（自下而上）：照片 → 水印 → 笔画 → 文字元素
  * → 手势层——标注盖在水印之上（与保存一致）。
  * v225：画框与标注栈抽为 [AnnotationFrame]，与「添加水印」模式共用。
@@ -105,18 +109,16 @@ internal fun ConfirmArea(
     onOpenEditor: () -> Unit,
 ) {
     val photo = ui.confirmBitmap
-    // 照片框比例跟随真实纵横比（v210）：横拍=横向 4:3，照片不压扁；无图兜底 3:4
+    // 使用转正后的照片比例。外层提供整块可用区域，横持拍摄时也能用满宽度。
     val photoAr = if (photo != null && !photo.isRecycled && photo.width > 0 && photo.height > 0) {
         photo.width.toFloat() / photo.height.toFloat()
     } else {
-        3f / 4f
+        ui.frameRatio.portraitAspect
     }
-    // 白框恒 3:4 满槽（v212，用户拍板）：底部按钮组固定不动；照片在框内按真实
-    // 比例居中（横拍上下留空），双指放大 ≥ 框高/照高 比例时恰好填满整框
     // 外槽底色=主题背景（v221）：与快门按钮周围同色（日间近白/夜间深），不再是深色底
     Box(
         modifier
-            .aspectRatio(3f / 4f)
+            .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
         // 冻结的水印状态/时间（快门瞬间定格，v195）。v0.6.15：标注期间进过编辑器
@@ -140,6 +142,7 @@ internal fun ConfirmArea(
             ui = ui,
             vm = vm,
             modifier = Modifier.fillMaxSize(),
+            fitFrameToPhoto = true,
             watermarkBounds = { wmBounds },
             onWatermarkDrag = { dx, dy -> vm.onDragConfirmWatermark(dx, dy) },
             // 标注期间进水印编辑器（v0.6.15 用户需求）：改的是快门瞬间冻结的水印。
@@ -188,10 +191,10 @@ internal fun ConfirmArea(
 
 /**
  * 确认页与「添加水印」共用的标注画框（v225 自 ConfirmArea 抽出，手势逻辑原样保留）：
- * 圆角描边框 + PS 式透明格底（v221）。hasPhoto 时框内按 photoAr 真实比例居中一个
+ * 确认页的圆角框贴合成片，导入页保留固定框和透明格底。hasPhoto 时按 photoAr 真实比例居中一个
  * 「照片盒」（位于双指缩放层内，[photoContent] 在盒内渲染照片与水印浮层），盒上依次
  * 叠：笔画层 → 文字元素层 → 手势层（单指=画标注/文字工具点按加字；双指=捏合缩放+
- * 平移），右上角逐笔撤销。空态（hasPhoto=false）只剩画框+格子，供调用方叠选图入口。
+ * 平移），右下角逐笔撤销。空态（hasPhoto=false）只剩画框，供调用方叠选图入口。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -201,6 +204,8 @@ internal fun AnnotationFrame(
     ui: CameraUiState,
     vm: CameraViewModel,
     modifier: Modifier = Modifier,
+    // 拍照确认时白框、照片与手势层同尺寸。导入页保留独立的 3:4 画框。
+    fitFrameToPhoto: Boolean = false,
     // false=框内用主题底色（添加水印空态：+与提示文字在格子上可读性差，v226），
     // true=PS 式透明格（默认）
     showChecker: Boolean = true,
@@ -220,14 +225,15 @@ internal fun AnnotationFrame(
     onEditWatermark: (() -> Unit)? = null,
     photoContent: @Composable () -> Unit = {},
 ) {
-    // 白框内底色=PS 式透明格子（v221）：照片未铺满的留空区（横拍上下留白）
+    // 导入页的白框内底色=PS 式透明格子（v221）：照片未铺满的留空区（横拍上下留白）
     // 不再是纯黑——纯黑会被误读成可标注区域；日间灰白格、夜间贴近主题底色的
     // 暗格。照片铺满/放大后格子被完全盖住，与"图层透明区"语义一致
     val darkTheme = LocalAppDarkTheme.current
     val checkerBase = if (darkTheme) Color(0xFF171A1F) else Color.White
     val checkerAlt = if (darkTheme) Color(0xFF22262D) else Color(0xFFCCCCCC)
     // 空态底色走主题背景（+号/提示文字对比度更好，v226）；可传 emptyBase 覆盖
-    val frameBase = if (showChecker) checkerBase else (emptyBase ?: MaterialTheme.colorScheme.background)
+    val showGrid = showChecker && !fitFrameToPhoto
+    val frameBase = if (showGrid) checkerBase else (emptyBase ?: MaterialTheme.colorScheme.background)
     // 手势层闭包读最新值（rememberUpdatedState 须在组合上下文，v226）
     val wmBoundsCur by androidx.compose.runtime.rememberUpdatedState(watermarkBounds)
     val wmDragCur by androidx.compose.runtime.rememberUpdatedState(onWatermarkDrag)
@@ -236,6 +242,7 @@ internal fun AnnotationFrame(
     BoxWithConstraints(
         modifier
             .padding(10.dp)
+            .then(if (fitFrameToPhoto) Modifier.fitConfirmationPhoto(photoAr) else Modifier)
             // clip 先于 border 且同半径（v231 修四角溢出）：内容裁到外缘曲线，描边
             // （向内 3dp、画在上层）恰好盖住 [内缘..外缘] 环带——照片角不会露出
             // 描边内缘之外（旧序 border→clip(10dp) 会留 1dp 角缝）
@@ -244,7 +251,7 @@ internal fun AnnotationFrame(
             .background(frameBase),
     ) {
         // 透明格：底色之上、照片之下（被照片盖住的部分自然不可见）
-        if (showChecker) {
+        if (showGrid) {
             Canvas(Modifier.fillMaxSize()) {
                 val step = 10.dp.toPx()
                 var row = 0
@@ -271,14 +278,19 @@ internal fun AnnotationFrame(
             // 文字/手势的坐标系全以此为准（归一化=照片系，与烧录一致）
             val parentW: Float
             val parentH: Float
-            if (frameW / frameH > photoAr) {
+            if (fitFrameToPhoto) {
+                // 外框已经按照片比例取整。再次换算会令部分分辨率多出一行空像素。
+                parentW = frameW
+                parentH = frameH
+            } else if (frameW / frameH > photoAr) {
                 parentH = frameH
                 parentW = frameH * photoAr
             } else {
                 parentW = frameW
                 parentH = frameW / photoAr
             }
-            var live by remember { mutableStateOf<List<Offset>>(emptyList()) }
+            // 触摸事件只追加采样点，落笔结束时再交付不可变快照，避免长笔画反复复制整条轨迹。
+            val live = remember(ui.annotationTool, ui.annotationColor) { mutableStateListOf<Offset>() }
             val isTextTool = ui.annotationTool == 3
             // 双指缩放/平移（用户需求 2026-10-16）：单指仍是标注/文字操作，双指捏合
             // 放大预览（照片+水印+标注+文字整栈一起变换，坐标恒对齐）
@@ -312,47 +324,21 @@ internal fun AnnotationFrame(
                 ) {
                     photoContent()
 
-                    // 笔画层（已确认 + 进行中）
+                    // 已确认笔画与正在绘制的一笔分层，拖动时只重绘当前笔画。
                     Canvas(Modifier.fillMaxSize()) {
-                        // 每笔线宽=基础宽÷该笔落笔时的缩放：放大时画的笔画永久更细
-                        // （显示与烧录一致），进行中的笔画用当前缩放
                         val baseW = size.width * 0.012f
-                        fun c(v: Long) = Color(v.toInt())
-                        fun drawAnn(tool: Int, color: Long, raw: List<Offset>, w: Float) {
-                            if (raw.size < 2) return
-                            val pts = raw.map { Offset(it.x * size.width, it.y * size.height) }
-                            val p0 = pts.first()
-                            val p1 = pts.last()
-                            when (tool) {
-                                0 -> {
-                                    drawLine(c(color), p0, p1, strokeWidth = w)
-                                    val angle = atan2((p1.y - p0.y).toDouble(), (p1.x - p0.x).toDouble())
-                                    val head = w * 4f
-                                    for (da in listOf(PI_6, -PI_6)) {
-                                        val ax = (p1.x - head * cos(angle + da)).toFloat()
-                                        val ay = (p1.y - head * sin(angle + da)).toFloat()
-                                        drawLine(c(color), p1, Offset(ax, ay), strokeWidth = w)
-                                    }
-                                }
-                                1 -> {
-                                    drawRect(
-                                        c(color),
-                                        topLeft = Offset(minOf(p0.x, p1.x), minOf(p0.y, p1.y)),
-                                        size = Size(abs(p1.x - p0.x), abs(p1.y - p0.y)),
-                                        style = Stroke(w),
-                                    )
-                                }
-                                else -> {
-                                    val path = Path()
-                                    path.moveTo(pts.first().x, pts.first().y)
-                                    pts.drop(1).forEach { path.lineTo(it.x, it.y) }
-                                    drawPath(path, c(color), style = Stroke(w))
-                                }
-                            }
+                        ui.annotations.forEach {
+                            drawAnnotationStroke(
+                                it.tool, it.color, it.points, baseW / it.strokeScale.coerceAtLeast(1f),
+                            )
                         }
-                        ui.annotations.forEach { drawAnn(it.tool, it.color, it.points, baseW / it.strokeScale.coerceAtLeast(1f)) }
+                    }
+                    Canvas(Modifier.fillMaxSize().graphicsLayer { }) {
                         if (live.size > 1 && !isTextTool) {
-                            drawAnn(ui.annotationTool, ui.annotationColor, live, baseW / zoom.coerceAtLeast(1f))
+                            drawAnnotationStroke(
+                                ui.annotationTool, ui.annotationColor, live.toList(),
+                                size.width * 0.012f / zoom.coerceAtLeast(1f),
+                            )
                         }
                     }
 
@@ -390,7 +376,8 @@ internal fun AnnotationFrame(
                                     var drawing = false
                                     var isPinch = false
                                     if (!isTextTool) {
-                                        live = listOf(
+                                        live.clear()
+                                        live.add(
                                             Offset(
                                                 (start.x / size.width).coerceIn(0f, 1f),
                                                 (start.y / size.height).coerceIn(0f, 1f),
@@ -428,7 +415,7 @@ internal fun AnnotationFrame(
                                                 if (moved > lpCancel) break // 在滑=拉出箭头，放弃长按
                                                 if (fired) {
                                                     wmDragging = true
-                                                    live = emptyList()
+                                                    live.clear()
                                                     drawing = false
                                                     break
                                                 }
@@ -457,7 +444,7 @@ internal fun AnnotationFrame(
                                                 isPinch = true
                                                 drawing = false
                                                 wmDragging = false // 捏合接管，退出水印拖动
-                                                live = emptyList()
+                                                live.clear()
                                                 prevCount = 0 // 让下一帧只建基线不动状态
                                                 curZoom = zoom
                                                 curPan = pan
@@ -541,9 +528,11 @@ internal fun AnnotationFrame(
                                             }
                                             if (drawing) {
                                                 ch.consume()
-                                                live = live + Offset(
-                                                    (ch.position.x / size.width).coerceIn(0f, 1f),
-                                                    (ch.position.y / size.height).coerceIn(0f, 1f),
+                                                live.add(
+                                                    Offset(
+                                                        (ch.position.x / size.width).coerceIn(0f, 1f),
+                                                        (ch.position.y / size.height).coerceIn(0f, 1f),
+                                                    ),
                                                 )
                                             }
                                         }
@@ -555,7 +544,7 @@ internal fun AnnotationFrame(
                                     }
                                     if (!isTextTool && drawing && live.size > 1) {
                                         vm.addAnnotation(
-                                            ui.annotationTool, ui.annotationColor, live,
+                                            ui.annotationTool, ui.annotationColor, live.toList(),
                                             zoom.coerceAtLeast(1f),
                                         )
                                     } else if (isTextTool && !isPinch && !wmDragging &&
@@ -567,7 +556,7 @@ internal fun AnnotationFrame(
                                             (start.y / size.height).coerceIn(0f, 1f),
                                         )
                                     }
-                                    live = emptyList()
+                                    live.clear()
                                 }
                             },
                     )
@@ -818,15 +807,14 @@ internal fun AnnotationFrame(
                                     val py0 = pan.y
                                     val tx = if (target == 1f) 0f else px0
                                     val ty = if (target == 1f) 0f else py0
-                                    val t0 = withFrameNanos { it }
-                                    val dur = 550_000_000f
-                                    while (true) {
-                                        val now = withFrameNanos { it }
-                                        val p = ((now - t0) / dur).coerceIn(0f, 1f)
-                                        val e = p * p * (3f - 2f * p) // smoothstep 缓动
+                                    // 保留原先的 smoothstep 和时长，遵循系统动画时长设置。
+                                    animate(
+                                        initialValue = 0f,
+                                        targetValue = 1f,
+                                        animationSpec = tween(550, easing = Easing { p -> p * p * (3f - 2f * p) }),
+                                    ) { e, _ ->
                                         zoom = z0 + (target - z0) * e
                                         pan = Offset(px0 + (tx - px0) * e, py0 + (ty - py0) * e)
-                                        if (p >= 1f) break
                                     }
                                 }
                             },
@@ -1104,6 +1092,44 @@ private fun TextItemView(
 
 private const val PI_6 = Math.PI / 6
 
+/** 在照片盒内按归一化坐标绘制，直接写入路径，不为每帧创建缩放后的点列表。 */
+private fun DrawScope.drawAnnotationStroke(tool: Int, color: Long, points: List<Offset>, width: Float) {
+    if (points.size < 2) return
+    val ink = Color(color.toInt())
+    fun pixels(point: Offset) = Offset(point.x * size.width, point.y * size.height)
+    val start = pixels(points.first())
+    val end = pixels(points.last())
+    when (tool) {
+        0 -> {
+            drawLine(ink, start, end, strokeWidth = width)
+            val angle = atan2((end.y - start.y).toDouble(), (end.x - start.x).toDouble())
+            val head = width * 4f
+            fun drawTip(a: Double) {
+                val x = (end.x - head * cos(a)).toFloat()
+                val y = (end.y - head * sin(a)).toFloat()
+                drawLine(ink, end, Offset(x, y), strokeWidth = width)
+            }
+            drawTip(angle + PI_6)
+            drawTip(angle - PI_6)
+        }
+        1 -> drawRect(
+            ink,
+            topLeft = Offset(minOf(start.x, end.x), minOf(start.y, end.y)),
+            size = Size(abs(end.x - start.x), abs(end.y - start.y)),
+            style = Stroke(width),
+        )
+        else -> {
+            val path = Path()
+            path.moveTo(start.x, start.y)
+            for (i in 1 until points.size) {
+                val pos = pixels(points[i])
+                path.lineTo(pos.x, pos.y)
+            }
+            drawPath(path, ink, style = Stroke(width))
+        }
+    }
+}
+
 /**
  * 文字模板选择器（v0.6.43，用户需求 2026-11-23）：横排模板卡片（用真实渲染器画
  * 小样，所见即所得）+ 背景色选色行。放在文字输入框下方。
@@ -1236,30 +1262,34 @@ private fun TextTemplatePicker(
             onFree = { showFreeTextColor = true },
         )
         // 背景/描边色：无背景模板不需要
-        if (style.templateId != com.engcamera.watermark.TextTemplate.NONE.id) {
-            Spacer(Modifier.height(8.dp))
-            ColorRow(
-                label = if (style.templateId == com.engcamera.watermark.TextTemplate.OUTLINE.id) {
-                    I18n.t("描边颜色")
-                } else {
-                    I18n.t("背景颜色")
-                },
-                presets = bgPresets,
-                current = style.bgColor,
-                onPick = { onChange(style.copy(bgColor = it)) },
-                onFree = { showFreeBgColor = true },
-            )
+        Disclosure(style.templateId != com.engcamera.watermark.TextTemplate.NONE.id) {
+            Column {
+                Spacer(Modifier.height(8.dp))
+                ColorRow(
+                    label = if (style.templateId == com.engcamera.watermark.TextTemplate.OUTLINE.id) {
+                        I18n.t("描边颜色")
+                    } else {
+                        I18n.t("背景颜色")
+                    },
+                    presets = bgPresets,
+                    current = style.bgColor,
+                    onPick = { onChange(style.copy(bgColor = it)) },
+                    onFree = { showFreeBgColor = true },
+                )
+            }
         }
         // 标记点颜色：只有「圆点标签」有
-        if (style.templateId == com.engcamera.watermark.TextTemplate.DOT_TAG.id) {
-            Spacer(Modifier.height(8.dp))
-            ColorRow(
-                label = I18n.t("标记点颜色"),
-                presets = markerPresets,
-                current = style.markerColor,
-                onPick = { onChange(style.copy(markerColor = it)) },
-                onFree = { showFreeMarkerColor = true },
-            )
+        Disclosure(style.templateId == com.engcamera.watermark.TextTemplate.DOT_TAG.id) {
+            Column {
+                Spacer(Modifier.height(8.dp))
+                ColorRow(
+                    label = I18n.t("标记点颜色"),
+                    presets = markerPresets,
+                    current = style.markerColor,
+                    onPick = { onChange(style.copy(markerColor = it)) },
+                    onFree = { showFreeMarkerColor = true },
+                )
+            }
         }
     }
     if (showFreeTextColor) {

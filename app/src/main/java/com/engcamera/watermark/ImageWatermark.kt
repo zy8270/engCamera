@@ -6,36 +6,15 @@ import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.RectF
 import com.engcamera.data.FieldType
+import com.engcamera.data.ImagePositionMode
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.WatermarkState
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * 图片水印的几何与绘制（2026-12-08 定版）。
- * 预览（[com.engcamera.watermark.ImageWatermarkOverlay]）与烧录（[WatermarkRenderer.drawOnCanvas]）
- * 共用本文件的 [placement] / [draw]，保证所见即所得。
- *
- * ## 核心模型：**水印块是母体**
- * 用户原话：「以水印为母体，优化图片整体的逻辑，不要再修了一个问题又恢复了另一个问题」。
- *
- * 图片的 `imageX/imageY` 是**水印块自身坐标系**里的归一化偏移（未旋转的块矩形）：
- * - (0,0)=块左上、(0.5,0.5)=块正中、(1,1)=块右下；
- * - `imageY < 0` = 块上方（「贴着蓝线上方」），`> 1` = 块下方，`imageX` 同理可越界；
- * - 落地时偏移量按**块旋转角**在**物理像素空间**里旋转 → 手机横过来/倒过来，
- *   图片与块的相对位置**逐像素不变**（这正是 v0.6.68 用归一化旋转做错的地方：
- *   预览是 3:4，归一化空间的 90° 旋转会把偏移方向与长度都拉歪，横屏后图片就漂了）。
- *
- * 图片**自身**的旋转角 = 块旋转角 + [WatermarkField.imageRotation]，
- * 所以图片永远跟着块的方向走；用户在拉杆上转的角度是相对块的自转。
- *
- * ## 大小
- * `imageSize` = 图片**长边占取景器短边**的比例。短边在任何持机方向下都是同一个物理量，
- * 所以旋转时图片大小恒定，不会因为横屏变大变小。
- *
- * ## 层级（用户拍板）
- * 字段列表里**排在最上（下标 0）的那张**画在核心水印之上；其余图片全部画在核心水印之下。
- * 图片之间按字段顺序叠：越靠上越靠前。
+ * 预览和成片共用图片水印几何。原有图片保留相对主水印块的偏移；
+ * 在九宫格里选过位置的图片改用独立取景框坐标，绘制在主水印上方。
  */
 object ImageWatermark {
 
@@ -56,6 +35,8 @@ object ImageWatermark {
         val width: Float,
         val height: Float,
         val rotationDeg: Float,
+        /** 取景器相对于成片正立方向的角度，与用户选择的文字旋转角独立。 */
+        val gravityRollDeg: Float = 0f,
     )
 
     /** 一张图片在画布里的最终几何（px，画布未旋转坐标系里的中心 + 宽高 + 旋转角） */
@@ -88,24 +69,7 @@ object ImageWatermark {
         )
     }
 
-    /**
-     * 计算图片几何。位图取不到（文件丢失/解码失败）返回 null（调用方跳过）。
-     *
-     * @param block 水印块落位；null = 没有文字水印，退回画面正中的虚拟块
-     * @param sizeBasis 图片尺寸的基准长度（px）。**用主水印块的宽度**（见
-     *        `WatermarkOverlay`：`blockDw`）——块在任何预览框里都是同一个物理尺寸，
-     *        所以「图片相对水印的大小」在任何宽高比的预览框里都恒定。
-     *        不能用画布宽度/短边：取景器是 3:4（`aspectRatio` 在高度不足时会缩窄宽度）、
-     *        编辑器预览是宽扁的，两者画布宽度不同 → 图片尺寸会有细微差异
-     *        （用户 2026-12-09：「水印编辑器内的图片会比取景器高一点点」）。
-     * ⚠ **绝不按画布钳位**（v0.6.76，用户 2026-12-09）：「取景框内的图片位置和水印编辑器
-     * 预览内的图片位置不一样，需要把位置改成一样的（以主水印为母体）」。位置是**相对主水印块**
-     * 的，钳位却是**相对画布**的——取景器 1280×1707、编辑器预览 1280×450，高度差 4 倍，
-     * 同一个块内偏移钳出来的结果完全不同（图越大偏得越多，实测图高 1152 时编辑器把图片
-     * 往下拉了 345px）。去掉钳位后三处（取景器 / 编辑器预览 / 烧录成片）逐像素同构。
-     * 基点「不许移出取景框」由**拖动手势**保证（[com.engcamera.watermark.ImageWatermarkLayer]
-     * 里把手指落点钳在画面内），不靠渲染钳位。
-     */
+    /** 图片长边占画面短边的比例，预览、标注、照片和录像均用这一套计算。 */
     fun placement(
         field: WatermarkField,
         bmp: Bitmap,
@@ -116,13 +80,29 @@ object ImageWatermark {
     ): Placement? {
         if (canvasW <= 0 || canvasH <= 0) return null
         if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return null
-        val blk = effectiveBlock(block, canvasW, canvasH)
+        return placementForAspect(field, bmp.width.toFloat() / bmp.height, block, canvasW, canvasH, sizeBasis)
+    }
+
+    internal fun placementForAspect(
+        field: WatermarkField,
+        aspect: Float,
+        block: BlockBox?,
+        canvasW: Int,
+        canvasH: Int,
+        sizeBasis: Float = minOf(canvasW, canvasH).toFloat(),
+    ): Placement {
         val basis = sizeBasis.coerceAtLeast(1f)
         // 长边占基准长度的比例（与文字块同一基准 → 图片相对水印的比例恒定）
         val longEdge = field.imageSize.coerceIn(MIN_SIZE, MAX_SIZE) * basis
-        val aspect = bmp.width.toFloat() / bmp.height.toFloat()
         val w = if (aspect >= 1f) longEdge else longEdge * aspect
         val h = if (aspect >= 1f) longEdge / aspect else longEdge
+        if (field.imagePosition != ImagePositionMode.BLOCK) {
+            return frameImagePlacement(
+                field, canvasW, canvasH, w, h,
+                (block?.rotationDeg ?: 0f) + field.imageRotation, block?.gravityRollDeg ?: 0f,
+            )
+        }
+        val blk = effectiveBlock(block, canvasW, canvasH)
         val bw = blk.width.coerceAtLeast(1f)
         val bh = blk.height.coerceAtLeast(0f)
         // ---- 块内局部偏移（未旋转块系，px）----
@@ -179,8 +159,19 @@ object ImageWatermark {
         rotDeg: Float,
         sizeBasis: Float = minOf(canvasW, canvasH).toFloat(),
     ): WatermarkField {
-        val blk = effectiveBlock(block, canvasW, canvasH)
         val basis = sizeBasis.coerceAtLeast(1f)
+        if (field.imagePosition != ImagePositionMode.BLOCK) {
+            val (x, y) = rotateImageAnchor(
+                cx / canvasW.coerceAtLeast(1), cy / canvasH.coerceAtLeast(1), -(block?.gravityRollDeg ?: 0f),
+            )
+            return field.copy(
+                imagePosition = ImagePositionMode.FRAME_FREE,
+                imageX = x, imageY = y,
+                imageSize = (maxOf(w, h) / basis).coerceIn(MIN_SIZE, MAX_SIZE),
+                imageRotation = rotDeg - (block?.rotationDeg ?: 0f),
+            )
+        }
+        val blk = effectiveBlock(block, canvasW, canvasH)
         val bw = blk.width.coerceAtLeast(1f)
         val bh = blk.height.coerceAtLeast(0f)
         // 画布系 → 块内未旋转系：先减块中心，再按**块旋转角**逆旋（偏移只用块角）
@@ -273,7 +264,7 @@ object ImageWatermark {
         shiftX: Float,
         shiftY: Float,
     ): WatermarkField {
-        if (shiftX == 0f && shiftY == 0f) return field
+        if (field.imagePosition != ImagePositionMode.BLOCK || (shiftX == 0f && shiftY == 0f)) return field
         val bw = block.width.coerceAtLeast(1f)
         val bh = block.height
         // 画布系位移 → 块未旋转系（逆旋）
@@ -355,6 +346,7 @@ object ImageWatermark {
         canvasH: Int,
         sizeBasis: Float = minOf(canvasW, canvasH).toFloat(),
     ): List<WatermarkField> = fields.map { f ->
+        if (f.imagePosition != ImagePositionMode.BLOCK) return@map f
         val a = abs[f.id] ?: return@map f
         reattach(f, a, newBlock, canvasW, canvasH, sizeBasis)
     }
@@ -391,7 +383,7 @@ object ImageWatermark {
         sizeBasis: Float = minOf(canvasW, canvasH).toFloat(),
     ) {
         val items = imageFields(state)
-        val list = if (above) items.filter { it.first == 0 } else items.filter { it.first != 0 }
+        val list = items.filter { (index, field) -> aboveBlock(index, field) == above }
         // 图片之间按字段顺序叠：越靠上越靠前 → 先画靠下的（列表逆序）
         list.asReversed().forEach { (_, f) ->
             val bmp = com.engcamera.util.WatermarkImageStore.current(f.imageFile) ?: return@forEach
@@ -399,6 +391,10 @@ object ImageWatermark {
             draw(canvas, p, bmp, f.imageOpacity)
         }
     }
+
+    /** 取景框定位不被文字块压住，原来的块相对图片沿用字段层级。 */
+    internal fun aboveBlock(index: Int, field: WatermarkField): Boolean =
+        index == 0 || field.imagePosition != ImagePositionMode.BLOCK
 
     /** 所有「启用 + 已选图」的图片字段，带字段下标（下标用于层级判定） */
     fun imageFields(state: WatermarkState): List<Pair<Int, WatermarkField>> =
@@ -427,7 +423,7 @@ object ImageWatermark {
      *
      * 纵向语义是分段的（见 [placement]）：0..1 按块高归一，<0 按**图片高**归一，
      * 所以 y = -0.5 恒等于「图片底边压在块顶沿上」——水印块是高是扁都成立。
-     * 与 9 宫格「上」格同值，打开对话框时「上」格高亮，用户一眼看得出它挂在哪。
+     * 选择九宫格后，位置参照系才切换到取景框。
      */
     const val DEFAULT_X = 0.5f
     const val DEFAULT_Y = -0.5f

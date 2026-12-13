@@ -15,6 +15,7 @@ import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import com.engcamera.data.AddressParts
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.FieldType
 import com.engcamera.data.TemplateBackend
@@ -22,16 +23,13 @@ import com.engcamera.data.WatermarkField
 import com.engcamera.data.WatermarkState
 import com.engcamera.data.WatermarkStyle
 import com.engcamera.data.WatermarkTemplates
-import com.engcamera.data.assembledLocation
+import com.engcamera.data.locationText
 import com.engcamera.data.stripLatLng
 import com.engcamera.data.localizeDynamicPlaceholder
 import com.engcamera.data.weatherEmojiPrefix
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-
-/** 水印边界安全边距比例（画面宽度的约 1.5%，至少 4px） */
-private const val EDGE_MARGIN_RATIO = 0.015f
 
 /** 巡逻模板黄块标题的默认文案（v0.6.51：改成可编辑的副标题字段后，留空回落这一句）。
  *  升级前写死在渲染器里，英文界面同样是这四个字（用户拍板，不随语言切换）。 */
@@ -1445,21 +1443,15 @@ object WatermarkRenderer {
         val parts = timePartsOf(state, dynamic)
         // 时间：参考图是「2026.12.08 01:16」（点分日期 + 时分）；解析不出就退回原串
         val timeText = parts?.let { "${it.dateDot} ${it.hm}" } ?: timeRawOf(state, dynamic)
-        // 地点：字段关闭则整行不画（与其它模板同语义）。手动值优先，否则按用户层级
-        // 拼装并抑制坐标段（下面有独立经纬度行）——手动值里带的 "(lat, lng)" 也剥掉，
-        // 否则同一张图上经纬度会出现两遍。
+        // 独立经纬度行使用同一地点，地址行剥掉手输值可能自带的坐标。
         val locField = state.fields.firstOrNull { it.type == FieldType.LOCATION && it.enabled }
-        val locText = locField?.let { f ->
-            f.value.ifBlank {
-                assembledLocation(dynamic, style, suppressCoords = true)
-                    ?: dynamic.location.ifBlank { com.engcamera.i18n.I18n.t("未获取定位") }
-            }
-        }.orEmpty().let { stripLatLng(it) }.takeIf { it.isNotBlank() }.orEmpty()
+        val locText = stripLatLng(locField?.locationText(dynamic, style, suppressCoords = true).orEmpty())
         // 经纬度：独立一行（本模板的取证主体）。模板默认开启（TemplatePresets 里
         // showLatLng=true），用户在「地址选项」里关掉「经纬度」这一层则整行不画——
         // 这样那颗胶囊开关不是死的。结构化坐标优先，否则从位置文本里正则提取。
         val coordsText = if (style.showLatLng) {
-            coordsRowText(dynamic) ?: coordsText(locText)
+            val selected = locField?.pickedAddress
+            if (selected != null) coordsRowText(selected) else coordsRowText(dynamic.addressParts) ?: coordsText(locText)
         } else {
             null
         }
@@ -1632,8 +1624,7 @@ object WatermarkRenderer {
      * 与 [coordsText] 的差别：结构化地址优先（精度就是 GPS 原值），
      * 显示与否由 `style.showLatLng` 控制（模板默认开，见 TemplatePresets）。
      */
-    private fun coordsRowText(dynamic: DynamicValues): String? {
-        val p = dynamic.addressParts
+    private fun coordsRowText(p: AddressParts): String? {
         if (!p.hasCoords()) return null
         val ns = if (p.lat >= 0) "N" else "S"
         val ew = if (p.lng >= 0) "E" else "W"
@@ -1729,11 +1720,7 @@ object WatermarkRenderer {
                     val labelTxt = if (f.label.isBlank()) "" else com.engcamera.i18n.I18n.t(f.label)
                     // 工程白：经纬度独立成行，地址文本恒不带括号段（开关只控制独立行显隐）
                     val disp = if (lightBody && f.type == FieldType.LOCATION) {
-                        // 结构化路径下坐标由下面的独立「经纬度」行承担，地址串里抑制掉
-                        f.value.ifBlank {
-                            assembledLocation(dynamic, style, suppressCoords = true)
-                                ?: dynamic.location.ifBlank { com.engcamera.i18n.I18n.t("未获取定位") }
-                        }.let { stripLatLng(it) }
+                        stripLatLng(f.locationText(dynamic, style, suppressCoords = true))
                     } else {
                         displayText(f, dynamic, style)
                     }
@@ -1748,16 +1735,11 @@ object WatermarkRenderer {
                     // 从位置文本提取坐标，无坐标不加行）
                     if (lightBody && f.type == FieldType.LOCATION && style.showLatLng) {
                         // 结构化地址优先（v0.6.21）：坐标就在 parts 里，不必从文本正则反解
-                        val c = dynamic.addressParts
-                            .takeIf { it.hasCoords() && f.value.isBlank() }
-                            ?.let {
-                                String.format(
-                                    java.util.Locale.US, "%.6f°%s,%.6f°%s",
-                                    kotlin.math.abs(it.lat), if (it.lat >= 0) "N" else "S",
-                                    kotlin.math.abs(it.lng), if (it.lng >= 0) "E" else "W",
-                                )
-                            }
-                            ?: coordsText(f.value.ifBlank { dynamic.location })
+                        val c = when {
+                            f.pickedAddress != null -> coordsRowText(f.pickedAddress)
+                            f.value.isNotBlank() -> coordsText(f.value)
+                            else -> coordsRowText(dynamic.addressParts) ?: coordsText(dynamic.location)
+                        }
                         c?.let { cc ->
                             entries += MEntry(
                                 LRow(
@@ -2935,7 +2917,7 @@ object WatermarkRenderer {
         val bw = (if (swapped) blockH else blockW).coerceAtMost(canvasW)
         val bh = (if (swapped) blockW else blockH).coerceAtMost(canvasH)
         // 画面边缘留安全边距，水印不贴边（用户确认 2026-10-10）；拉满宽度模式贴边
-        val margin = if (edgeToEdge) 0 else (canvasW * EDGE_MARGIN_RATIO).toInt().coerceAtLeast(4)
+        val margin = if (edgeToEdge) 0 else watermarkEdgeMargin(canvasW, canvasH)
         val availW = (canvasW - margin * 2).coerceAtLeast(bw)
         val availH = (canvasH - margin * 2 - extraBottomMarginPx).coerceAtLeast(bh.toFloat())
         val cx = anchorX.coerceIn(0f, 1f) * canvasW
@@ -3026,11 +3008,13 @@ object WatermarkRenderer {
         } else {
             render(renderState, basis, dynamic)
         }
+        val imageRoll = if (gravityAnchor) 0f else e.toFloat()
         if (block.width <= 1) {
             // 水印全关（无字段）时：图片水印、防伪码、品牌角标照样要画。
             // 没有文字块 → 图片层退回「画面正中虚拟块」，否则整张图会消失
-            ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, null, above = false)
-            ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, null, above = true)
+            val imageFrame = ImageWatermark.BlockBox(0f, 0f, 0f, 0f, rot, imageRoll)
+            ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, imageFrame, above = false)
+            ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, imageFrame, above = true)
             drawBottomMarks(canvas, canvasW, canvasH, state, antiFakeCode)
             return
         }
@@ -3060,6 +3044,7 @@ object WatermarkRenderer {
             width = drawW,
             height = drawH,
             rotationDeg = rot,
+            gravityRollDeg = imageRoll,
         )
         ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, imageBlock, above = false)
         // 液态玻璃：先画玻璃卡（CPU 版 AGSL 采样成片画面，公式与库一致），再画文本块
@@ -3154,12 +3139,7 @@ private fun recColorGlow(rec: Int): Int = (rec and 0x00FFFFFF) or (0x59 shl 24)
                 f.value.ifBlank { dynamic.time },
                 style.timeFormat,
             )
-            // 位置（v0.6.21）：手动值优先；否则结构化地址按用户顺序/开关拼装
-            // （默认隐藏国家+邮编，输出与升级前一致）；都没有才回退整串
-            FieldType.LOCATION -> f.value.ifBlank {
-                assembledLocation(dynamic, style)
-                    ?: dynamic.location.ifBlank { com.engcamera.i18n.I18n.t("未获取定位") }
-            }
+            FieldType.LOCATION -> f.locationText(dynamic, style)
             FieldType.COUNT -> f.value.filter { it.isDigit() }.ifBlank { "1" }
             FieldType.WEATHER -> f.value.ifBlank {
                 dynamic.weather.ifBlank { com.engcamera.i18n.I18n.t("未获取天气") }

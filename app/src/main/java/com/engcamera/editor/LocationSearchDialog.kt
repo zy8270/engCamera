@@ -1,40 +1,49 @@
 package com.engcamera.editor
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,308 +51,398 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.engcamera.i18n.I18n
+import com.engcamera.util.CATEGORY_RADIUS_M
 import com.engcamera.util.PlaceSearch
-import kotlinx.coroutines.launch
+import com.engcamera.util.samePlaceAs
+import com.engcamera.util.validCoordinates
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import java.io.IOException
+import java.util.Locale
 
-/**
- * 位置搜索弹窗（v0.6.55；v0.6.56 按用户反馈重做，2026-12-05）。
- *
- * 三种内容态（按用户明确要求）：
- * 1. **刚打开**：展示「当前位置附近」推荐地点——不是历史（用户："只点搜索按钮弹出来的
- *    弹窗应该展示推荐位置"）
- * 2. **输入框获得焦点且没输入**：展示搜索历史（每行右侧圆形 X 可删）
- * 3. **搜索后**：结果按城市分组、本地在前（见 [PlaceSearch]）；点击一条写入位置 input
- */
+private sealed interface SearchState {
+    data object Waiting : SearchState
+    data object Loading : SearchState
+    data object Unavailable : SearchState
+    data class Ready(val places: List<PlaceSearch.Result>, val updating: Boolean = false) : SearchState
+}
+
+/** 打开先推荐附近；空输入聚焦时展示历史；输入后自动搜索，键盘和按钮可跳过等待。 */
 @Composable
 fun LocationSearchDialog(
     onDismiss: () -> Unit,
-    // v0.6.57：回传整条 Result（不只是文本）——编辑器要用它的结构化 parts 重拼层级
     onPick: (PlaceSearch.Result) -> Unit,
 ) {
     val vm: EditorViewModel = viewModel()
     val history by vm.placeSearchHistory.collectAsState()
-    var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<PlaceSearch.Result>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-    var searched by remember { mutableStateOf(false) }
-    // 推荐列表（打开弹窗即拉一次）
-    var nearby by remember { mutableStateOf<List<PlaceSearch.Result>>(emptyList()) }
-    var loadingNearby by remember { mutableStateOf(true) }
-    // 输入框是否已获得焦点：焦点+空输入 = 展示历史；未聚焦 = 展示推荐
-    var fieldFocused by remember { mutableStateOf(false) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val keyboard = LocalSoftwareKeyboardController.current
-
-    // 打开即拉附近推荐（用户要求：弹窗默认展示推荐位置而不是历史）
-    LaunchedEffect(Unit) {
-        loadingNearby = true
-        nearby = runCatching { vm.nearbyPlaces() }.getOrDefault(emptyList())
-        loadingNearby = false
+    val coordinates by vm.placeCoordinates.collectAsState()
+    val address by vm.placeAddress.collectAsState()
+    val denied by vm.locationPermissionDenied.collectAsState()
+    val disabled by vm.locationServiceDisabled.collectAsState()
+    val near = remember(coordinates, denied, disabled) { vm.currentCoords() }
+    val hasNear = validCoordinates(near.first, near.second)
+    val current = remember(address, near) {
+        PlaceSearch.currentPlace(near, address)
     }
-
-    fun runSearch() {
-        val q = query.trim()
-        if (q.isEmpty()) return
-        keyboard?.hide()
-        searching = true
-        scope.launch {
-            val r = runCatching { vm.searchPlace(q) }.getOrDefault(emptyList())
-            results = r
-            searching = false
-            searched = true
+    var input by remember { mutableStateOf("") }
+    val query = input.trim()
+    var focused by remember { mutableStateOf(false) }
+    val showHistory = query.isEmpty() && (focused || !hasNear) && history.isNotEmpty()
+    // 仅用户主动选择时扩大范围。清空重搜、重新获得定位后恢复附近搜索。
+    var expanded by remember(hasNear, query.isEmpty()) { mutableStateOf(false) }
+    val localOnly = hasNear && !expanded
+    val category = query.isNotEmpty() && PlaceSearch.isCategory(query)
+    val radiusKm = if (query.isEmpty()) (CATEGORY_RADIUS_M / 1_000).toInt() else PlaceSearch.localRadiusKm(query)
+    var submission by remember(query, showHistory) { mutableIntStateOf(0) }
+    // 类别和附近推荐对距离敏感，使用较细的定位网格，避免 GPS 抖动打断搜索。
+    val origin = if (query.isEmpty() || category) {
+        kotlin.math.round(near.first * 1_000) to kotlin.math.round(near.second * 1_000)
+    } else {
+        PlaceSearch.biasFor(near)
+    }
+    // 请求变动后立即换一份状态，上一轮的结果无法短暂露出或覆盖新列表。
+    var state by remember(query, localOnly, showHistory, submission, origin) {
+        mutableStateOf<SearchState>(SearchState.Waiting)
+    }
+    LaunchedEffect(query, localOnly, showHistory, submission, origin) {
+        if (showHistory || (query.isEmpty() && !hasNear)) return@LaunchedEffect
+        if (query.isNotEmpty() && submission == 0) delay(450)
+        state = SearchState.Loading
+        try {
+            val places = if (query.isEmpty()) {
+                vm.nearbyPlaces()
+            } else {
+                vm.searchPlace(query, localOnly) { matches ->
+                    if (isActive && matches.isNotEmpty()) {
+                        state = SearchState.Ready(matches, updating = true)
+                    }
+                }
+            }
+            ensureActive()
+            state = SearchState.Ready(places)
+        } catch (_: IOException) {
+            ensureActive()
+            state = (state as? SearchState.Ready)?.copy(updating = false) ?: SearchState.Unavailable
         }
     }
 
-    AlertDialog(
+    // 系统反查可能晚于附近请求完成，甚至仅在离线时命中。始终展示最新定位并去掉重复行。
+    val here = current.takeIf { query.isEmpty() && !showHistory }
+    val visiblePlaces = remember(state, here, near, localOnly, radiusKm) {
+        val results = (state as? SearchState.Ready)?.places.orEmpty()
+        // 同一网格内移动不重发网络请求，仍按最新坐标重算距离和可见范围。
+        val visible = results.mapNotNull { PlaceSearch.resultFor(it.parts, near) }
+            .filter { !localOnly || it.distanceMeters in 0.0..(radiusKm * 1_000.0) }
+            .filterNot { here?.samePlaceAs(it) == true }
+        if (hasNear && (category || query.isEmpty())) visible.sortedBy { it.distanceMeters } else visible
+    }
+    val updating = (state as? SearchState.Ready)?.updating == true
+
+    fun pick(result: PlaceSearch.Result) {
+        vm.rememberPlaceSearch(result)
+        onPick(result)
+    }
+
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text(I18n.t("搜索位置")) },
-        text = {
-            Column {
-                // 搜索框 + 搜索按钮（同一行）
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = {
-                            query = it
-                            // 清空输入 = 退出搜索结果态，回到"推荐/历史"按焦点决定
-                            if (it.isBlank()) {
-                                results = emptyList()
-                                searched = false
-                            }
-                        },
-                        placeholder = { Text(I18n.t("输入要查找的位置")) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .onFocusChanged { fieldFocused = it.isFocused },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { runSearch() }),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(
-                        onClick = { runSearch() },
-                        enabled = query.isNotBlank() && !searching,
-                    ) {
-                        if (searching) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val keyboard = LocalSoftwareKeyboardController.current
+        val focus = LocalFocusManager.current
+        fun submit() {
+            keyboard?.hide()
+            if (query.isNotEmpty() && state != SearchState.Loading && !updating) submission++
+        }
+        fun changeScope(allAreas: Boolean) {
+            if (expanded == allAreas) return
+            keyboard?.hide()
+            expanded = allAreas
+            submission++
+        }
+
+        Surface(
+            modifier = Modifier
+                .safeDrawingPadding()
+                .padding(12.dp)
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .heightIn(max = 620.dp)
+                .fillMaxHeight(0.95f),
+            shape = RoundedCornerShape(24.dp),
+            tonalElevation = 6.dp,
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (hasNear && query.isNotEmpty()) {
+                        Row(
+                            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
+                                selected = localOnly,
+                                onClick = { changeScope(false) },
+                                label = { Text(I18n.t("附近 {n} 公里").replace("{n}", "$radiusKm")) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.NearMe, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
                             )
-                        } else {
-                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(I18n.t("搜索"))
+                            FilterChip(
+                                selected = expanded,
+                                onClick = { changeScope(true) },
+                                label = { Text(I18n.t("不限地区")) },
+                            )
+                        }
+                    } else {
+                        Text(
+                            if (hasNear) I18n.t("搜索位置") else I18n.t("未定位 · 不限地区"),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = I18n.t("取消"))
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        placeholder = {
+                            Text(
+                                I18n.t("地点、道路或门牌号"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        trailingIcon = if (input.isNotEmpty()) {{
+                            IconButton(onClick = { input = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = I18n.t("清空搜索"))
+                            }
+                        }} else null,
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).onFocusChanged { focused = it.isFocused },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { submit() }),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    FilledIconButton(onClick = { submit() }, enabled = query.isNotEmpty()) {
+                        Icon(Icons.Default.Search, contentDescription = I18n.t("搜索"))
+                    }
+                }
+                if (query.isNotEmpty()) {
+                    TextButton(
+                        onClick = { pick(manualPlace(query)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            I18n.t("直接使用「{q}」").replace("{q}", query),
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            when {
+                                showHistory -> I18n.t("搜索历史")
+                                hasNear -> I18n.t("附近推荐")
+                                else -> I18n.t("输入关键词搜索地点")
+                            },
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (showHistory && hasNear) {
+                            TextButton(onClick = { focus.clearFocus() }) { Text(I18n.t("附近推荐")) }
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
 
-                when {
-                    // 搜索中
-                    searching -> CenterBox { CircularProgressIndicator() }
-
-                    // 搜过了但没有结果
-                    searched && results.isEmpty() -> CenterBox {
-                        Text(
-                            I18n.t("没有找到相关地点"),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    // 搜索结果：按城市分组展示
-                    results.isNotEmpty() -> {
-                        ResultList(results) { r ->
-                            vm.rememberPlaceSearch(r.text)
-                            onPick(r)
+                // 新关键词回到列表顶部，不用含歧义的简称、相同城市名作唯一键。
+                key(query, localOnly, showHistory, origin) {
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                        if (hasNear && query.isEmpty() && !showHistory) item {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                PlaceSearch.categorySuggestions.forEach { categoryName ->
+                                    val name = I18n.t(categoryName)
+                                    SuggestionChip(
+                                        onClick = {
+                                            focus.clearFocus()
+                                            input = name
+                                        },
+                                        label = { Text(name) },
+                                    )
+                                }
+                            }
                         }
-                    }
-
-                    // 未搜索 + 输入框聚焦（或已有输入）：搜索历史
-                    (fieldFocused || query.isNotBlank()) && history.isNotEmpty() -> {
-                        SectionLabel(I18n.t("搜索历史"))
-                        LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                            items(history, key = { it }) { h ->
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            vm.rememberPlaceSearch(h)
-                                            // 历史只存了展示文本、没有结构化 parts：
-                                            // 用一个空 parts 的 Result 回传（编辑器据此清掉
-                                            // 之前选中的地点，层级开关回到实时定位）
-                                            onPick(
-                                                PlaceSearch.Result(
-                                                    text = h,
-                                                    city = "",
-                                                    lat = 0.0,
-                                                    lon = 0.0,
-                                                    distanceMeters = -1.0,
-                                                ),
+                        if (here != null) item {
+                            PlaceRow(here, onClick = { pick(here) })
+                        }
+                        when {
+                            showHistory -> items(history) { entry ->
+                                val result = remember(entry, near) {
+                                    entry.parts?.let { PlaceSearch.resultFor(it, near) }
+                                        ?: manualPlace(entry.text)
+                                }
+                                PlaceRow(
+                                    result = result,
+                                    onClick = { pick(result) },
+                                    onDelete = { vm.removePlaceSearch(entry) },
+                                )
+                            }
+                            query.isEmpty() && !hasNear -> item {
+                                Message { Text(I18n.t("暂未定位，可直接搜索其他地区")) }
+                            }
+                            else -> when (state) {
+                                SearchState.Waiting, SearchState.Loading -> item {
+                                    Message { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
+                                }
+                                SearchState.Unavailable -> item {
+                                    Message {
+                                        Text(I18n.t("搜索服务暂时不可用，请检查网络后重试"))
+                                        TextButton(onClick = { submission++ }) { Text(I18n.t("重试")) }
+                                    }
+                                }
+                                is SearchState.Ready -> {
+                                    if (!updating && visiblePlaces.isEmpty() && here == null) item {
+                                        Message {
+                                            Text(
+                                                when {
+                                                    query.isEmpty() -> I18n.t("暂无附近推荐，可输入关键词搜索")
+                                                    localOnly -> I18n.t("附近没有找到相关地点")
+                                                    else -> I18n.t("没有找到相关地点")
+                                                },
                                             )
+                                            if (localOnly && query.isNotEmpty()) {
+                                                TextButton(onClick = { changeScope(true) }) {
+                                                    Text(I18n.t("扩大搜索范围"))
+                                                }
+                                            }
                                         }
-                                        .padding(start = 6.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        Icons.Default.History,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        h,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    // 圆形 X：逐条删除历史（用户明确要求）
-                                    Box(
-                                        Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .clickable { vm.removePlaceSearch(h) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = I18n.t("删除这条历史"),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(15.dp),
-                                        )
+                                    }
+                                    visiblePlaces.forEachIndexed { index, result ->
+                                        if (result.city != visiblePlaces.getOrNull(index - 1)?.city) {
+                                            item {
+                                                Text(
+                                                    result.city.ifBlank { I18n.t("其他") },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                                                )
+                                            }
+                                        }
+                                        item {
+                                            // 第二路结果可能重排列表，避免按下和抬起之间选中了另一个地点。
+                                            key(result.parts) { PlaceRow(result, onClick = { pick(result) }) }
+                                        }
+                                    }
+                                    if (updating) item {
+                                        Message { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
                                     }
                                 }
                             }
                         }
                     }
-
-                    // 刚打开：附近推荐
-                    loadingNearby -> CenterBox { CircularProgressIndicator() }
-
-                    nearby.isNotEmpty() -> {
-                        SectionLabel(I18n.t("附近推荐"), icon = true)
-                        ResultList(nearby) { r ->
-                            vm.rememberPlaceSearch(r.text)
-                            onPick(r)
-                        }
-                    }
-
-                    // 附近也拿不到（无定位/无网络）
-                    else -> CenterBox {
-                        Text(
-                            I18n.t("暂无附近推荐，可输入关键词搜索"),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(I18n.t("取消")) }
-        },
-    )
-}
-
-/** 结果列表：城市分组标题 + 每行地址与距离 */
-@Composable
-private fun ResultList(
-    results: List<PlaceSearch.Result>,
-    onPick: (PlaceSearch.Result) -> Unit,
-) {
-    LazyColumn(Modifier.heightIn(max = 320.dp)) {
-        var lastCity = "\u0000"
-        results.forEach { r ->
-            if (r.city != lastCity) {
-                lastCity = r.city
-                item(key = "hdr_${r.city}_${r.text}") {
-                    Text(
-                        r.city.ifBlank { I18n.t("其他") },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
-                    )
-                }
-            }
-            item(key = r.text + r.lat + r.lon) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onPick(r) }
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        r.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (r.distanceMeters >= 0) {
-                        Text(
-                            formatDistance(r.distanceMeters),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
             }
         }
     }
 }
 
+private fun manualPlace(text: String) =
+    PlaceSearch.Result(text = text, city = "", lat = 0.0, lon = 0.0, distanceMeters = -1.0)
+
+/** 搜索、推荐和历史显示完整资料，长店名与门牌号自然换行。 */
 @Composable
-private fun SectionLabel(text: String, icon: Boolean = false) {
+private fun PlaceRow(
+    result: PlaceSearch.Result,
+    onClick: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+) {
     Row(
-        Modifier.padding(start = 4.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon) {
+        if (onDelete != null) {
             Icon(
-                Icons.Default.NearMe,
+                Icons.Default.History,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(18.dp),
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(8.dp))
         }
-        Text(
-            text,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    result.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+                if (result.distanceMeters >= 0) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        formatDistance(result.distanceMeters),
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+            if (result.addressLine.isNotBlank()) {
+                Text(
+                    result.addressLine,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (result.coordinates.isNotBlank()) {
+                Text(
+                    result.coordinates,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (onDelete != null) {
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Close, contentDescription = I18n.t("删除这条历史"), modifier = Modifier.size(18.dp))
+            }
+        }
     }
 }
 
 @Composable
-private fun CenterBox(content: @Composable () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(120.dp),
-        contentAlignment = Alignment.Center,
-    ) { content() }
+private fun Message(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) { content() }
+    }
 }
 
-/** 距离文案：<1km 显示米，否则一位小数的公里 */
 private fun formatDistance(meters: Double): String = when {
-    meters < 1000 -> I18n.t("{n} 米").replace("{n}", "${meters.toInt()}")
-    meters < 100_000 -> String.format(java.util.Locale.US, "%.1f km", meters / 1000)
-    else -> I18n.t("较远")
+    meters < 1000 -> I18n.t("{n} 米").replace("{n}", meters.toInt().toString())
+    meters < 100_000 -> String.format(Locale.US, "%.1f km", meters / 1000)
+    else -> String.format(Locale.US, "%.0f km", meters / 1000)
 }

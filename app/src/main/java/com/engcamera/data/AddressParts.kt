@@ -248,3 +248,25 @@ fun assembledLocation(
         dotSep = style.addressDotSep,
     )
 }
+
+/**
+ * 搜索选中的地点按当前选项重拼。层级全关或所选地点缺少对应字段时，空串就是结果，
+ * 不能再从字段快照或实时 GPS 补值。手输和自动定位沿用原有优先级。
+ */
+internal fun WatermarkField.locationText(
+    dynamic: DynamicValues,
+    style: WatermarkStyle,
+    suppressCoords: Boolean = false,
+): String {
+    pickedAddress?.let {
+        return assembleAddress(
+            it, style.addressOrder, style.addressHidden,
+            showCoords = style.showLatLng && !suppressCoords,
+            dotSep = style.addressDotSep,
+        )
+    }
+    return value.ifBlank {
+        assembledLocation(dynamic, style, suppressCoords)
+            ?: dynamic.location.ifBlank { com.engcamera.i18n.I18n.t("未获取定位") }
+    }
+}

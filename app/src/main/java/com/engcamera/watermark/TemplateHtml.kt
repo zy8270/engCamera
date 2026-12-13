@@ -1,12 +1,12 @@
 package com.engcamera.watermark
 
-import com.engcamera.data.AddressParts
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.FieldType
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.WatermarkState
 import com.engcamera.data.WatermarkTemplate
-import com.engcamera.data.assembleAddress
+import com.engcamera.data.WatermarkStyle
+import com.engcamera.data.locationText
 import com.engcamera.data.localizeDynamicPlaceholder
 import com.engcamera.data.stripLatLng
 import com.engcamera.data.weatherEmojiPrefix
@@ -33,33 +33,15 @@ object TemplateHtml {
     private fun fieldValue(
         f: WatermarkField,
         dynamic: DynamicValues,
-        emoji: Boolean,
-        showLatLng: Boolean,
-        timeFormat: String,
-        addressOrder: String = AddressParts.DEFAULT_ORDER,
-        addressHidden: String = AddressParts.DEFAULT_HIDDEN,
-        addressDotSep: Boolean = false,
+        style: WatermarkStyle,
     ): String {
         val text = when (f.type) {
             // 时间格式（v0.6.18）：与原生渲染同规则（网页模板都是"时间整串"渲染）
             FieldType.DATETIME -> com.engcamera.util.TimeFormat.apply(
                 f.value.ifBlank { dynamic.time },
-                timeFormat,
+                style.timeFormat,
             )
-            // 位置（v0.6.21）：结构化地址按用户顺序/开关拼装，与原生渲染完全同源。
-            // 注意不能用 ifBlank 判空——用户把所有层级都关掉时结果就是空串，
-            // 此时必须显示为空，不能回退到含邮编的整串原文
-            FieldType.LOCATION -> f.value.ifBlank {
-                val parts = dynamic.addressParts
-                if (parts.hasStructured() || parts.hasCoords()) {
-                    assembleAddress(
-                        parts, addressOrder, addressHidden,
-                        showCoords = showLatLng, dotSep = addressDotSep,
-                    )
-                } else {
-                    dynamic.location.ifBlank { com.engcamera.i18n.I18n.t("未获取定位") }
-                }
-            }
+            FieldType.LOCATION -> f.locationText(dynamic, style)
             FieldType.COUNT -> f.value.filter { it.isDigit() }.ifBlank { "1" }
             FieldType.WEATHER -> f.value.ifBlank {
                 dynamic.weather.ifBlank { com.engcamera.i18n.I18n.t("未获取天气") }
@@ -73,17 +55,16 @@ object TemplateHtml {
         // 天气 emoji 开关：文本值随开关变化，cacheKey 的 values 部分自动失效触发重渲
         // 位置经纬度开关：与原生同规则剥离尾部 "(lat, lng)"（2026-10-16）
         val localized = localizeDynamicPlaceholder(text)
-        val located = if (f.type == FieldType.LOCATION && !showLatLng) stripLatLng(localized) else localized
-        return if (f.type == FieldType.WEATHER && emoji) weatherEmojiPrefix(located) + located else located
+        val located = if (f.type == FieldType.LOCATION && !style.showLatLng) stripLatLng(localized) else localized
+        return if (f.type == FieldType.WEATHER && style.weatherEmoji) weatherEmojiPrefix(located) + located else located
     }
 
     /** 字段当前文本（取该类型第一个"启用"的字段；关闭的字段显示标签兜底） */
     fun valueOf(type: FieldType, label: String, state: WatermarkState, dynamic: DynamicValues): String {
         val f = state.fields.firstOrNull { it.type == type && it.enabled } ?: return label
-        return fieldValue(
-            f, dynamic, state.style.weatherEmoji, state.style.showLatLng, state.style.timeFormat,
-            state.style.addressOrder, state.style.addressHidden, state.style.addressDotSep,
-        ).ifBlank { label }
+        val text = fieldValue(f, dynamic, state.style)
+        if (type == FieldType.LOCATION && f.pickedAddress != null) return text
+        return text.ifBlank { label }
     }
 
     fun escape(s: String): String = s
@@ -151,12 +132,7 @@ object TemplateHtml {
         }
         if (extra.isEmpty()) return body.replace(EXTRA_MARKER, "")
         val rows = extra.joinToString("") { f ->
-            val text = escape(
-                fieldValue(
-                    f, dynamic, state.style.weatherEmoji, state.style.showLatLng, state.style.timeFormat,
-                    state.style.addressOrder, state.style.addressHidden, state.style.addressDotSep,
-                ),
-            )
+            val text = escape(fieldValue(f, dynamic, state.style))
             // 标签随界面语言（与原生渲染同规则）
             val labelTxt = if (f.label.isBlank()) "" else com.engcamera.i18n.I18n.t(f.label)
             if (labelTxt.isBlank()) "<div>$text</div>" else "<div>${escape(labelTxt)}：$text</div>"

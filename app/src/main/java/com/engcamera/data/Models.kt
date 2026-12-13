@@ -26,11 +26,14 @@ enum class FieldType {
      * 按自己的位置/大小/透明度/角度独立贴在照片上（几何见 WatermarkField 的 image* 属性、
      * 绘制见 com.engcamera.watermark.ImageWatermark）。
      *
-     * 层级（用户拍板）：字段列表里**排在最上（下标 0）的那张**画在核心水印之上，
-     * 其余图片都画在核心水印之下；图片之间按字段顺序叠（越靠上越靠前）。
+     * 取景框定位的图片在主水印之上；相对块定位的旧图维持原有层级。
      */
     IMAGE,
 }
+
+/** 旧图片跟随文字块，点九宫格后改为取景框定位，手动调整时仅记取景框中心坐标。 */
+@Serializable
+enum class ImagePositionMode { BLOCK, FRAME_GRID, FRAME_FREE }
 
 /** 单个水印字段（对应计划书 6.1） */
 @Serializable
@@ -62,18 +65,9 @@ data class WatermarkField(
      */
     val imageFile: String = "",
     /**
-     * 图片中心点，**水印块自身坐标系**里的归一化坐标（2026-12-08 定版：**水印块是母体**）。
-     *
-     * 用户原话：「以水印为母体，优化图片整体的逻辑，不要再修了一个问题又恢复了另一个问题」。
-     *
-     * - 参照系 = 水印块未旋转矩形：(0,0)=块左上、(0.5,0.5)=块正中、(1,1)=块右下；
-     * - **y<0 = 块上方**（「贴着蓝线上面」就是 y 略小于 0）、y>1 = 块下方；x 同理可越界；
-     * - 偏移量按**块旋转角**在**物理像素空间**旋转 → 手机横过来/倒过来，
-     *   图片与块的相对位置逐像素不变（归一化空间旋转会把 3:4 预览的方向拉歪，不能那么做）；
-     * - 水印块拖动 → 图片跟着走（母体带动）；图片自己也能单独拖（改的是相对块的偏移）。
-     *
-     * 默认 (0.5, -0.5) = **图片底边压在块顶沿**（用户原话「贴着蓝线上方放一张图片」）；
-     * 与 [com.engcamera.watermark.ImageWatermark.DEFAULT_Y] 同值。
+     * BLOCK 为原来的块内偏移，保留默认值以兼容存量项目和导入模板。
+     * FRAME_GRID 为取景框的 0/0.5/1 定位点；FRAME_FREE 为图片中心在画面中的实际比例。
+     * 两种取景框坐标均按成片的正立方向保存。
      */
     val imageX: Float = 0.5f,
     val imageY: Float = -0.5f,
@@ -114,6 +108,7 @@ data class WatermarkField(
      * 用户用右下角拉杆转过的角度叠加在重力角之上，双击拉杆清零。
      */
     val imageRotation: Float = 0f,
+    val imagePosition: ImagePositionMode = ImagePositionMode.BLOCK,
 )
 
 /** 水印样式（对应计划书 6.2，颜色为 ARGB Long） */

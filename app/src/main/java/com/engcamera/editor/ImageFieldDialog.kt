@@ -5,6 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -48,9 +49,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.engcamera.data.FieldType
+import com.engcamera.data.ImagePositionMode
 import com.engcamera.data.WatermarkField
 import com.engcamera.i18n.I18n
-import kotlin.math.abs
+import com.engcamera.ui.Disclosure
+import com.engcamera.ui.disclosureArrow
 import kotlin.math.roundToInt
 
 /**
@@ -199,7 +202,7 @@ fun AddFieldDialog(
     }
 
     val img = image
-    AlertDialog(
+    EditorDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -224,7 +227,10 @@ fun AddFieldDialog(
         },
         text = {
             if (img == null) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     OutlinedTextField(
                         value = label,
                         onValueChange = { label = it },
@@ -238,7 +244,10 @@ fun AddFieldDialog(
                     )
                 }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     ImagePreviewBox(
                         fileName = img.imageFile,
                         saving = saving,
@@ -255,12 +264,7 @@ fun AddFieldDialog(
                             image = img.copy(imageOpacity = v.roundToInt().coerceIn(10, 100))
                         },
                     )
-                    // 折叠：位置（9 宫格）+ 图片大小
-                    //
-                    // ⚠ 这里**不能**用 AnimatedVisibility / animateContentSize 做高度动画
-                    // （v0.6.67 修「展开时很卡、一闪一闪」）：AlertDialog 的窗口是
-                    // wrap_content，内容高度每帧变化 = 窗口每帧重新测量布局 + Surface
-                    // 阴影重算，在 vivo/MIUI 上表现为明显闪烁。直接切换只触发一次布局。
+                    // 动画限制在固定的 Dialog 窗口内，避免每帧重建窗口阴影。
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -276,18 +280,23 @@ fun AddFieldDialog(
                         )
                         Spacer(Modifier.width(6.dp))
                         Icon(
-                            if (optionsOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            Icons.Default.ExpandMore,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(20.dp).disclosureArrow(optionsOpen),
                         )
                     }
-                    if (optionsOpen) {
+                    Disclosure(optionsOpen) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             ImageAnchorGrid(
-                                x = img.imageX,
-                                y = img.imageY,
-                                onPick = { nx, ny -> image = img.copy(imageX = nx, imageY = ny) },
+                                field = img,
+                                onPick = { nx, ny ->
+                                    image = img.copy(
+                                        imagePosition = ImagePositionMode.FRAME_GRID,
+                                        imageX = nx,
+                                        imageY = ny,
+                                    )
+                                },
                             )
                             Spacer(Modifier.height(8.dp))
                             LabeledSlider(
@@ -298,7 +307,8 @@ fun AddFieldDialog(
                                 onChange = { v -> image = img.copy(imageSize = v) },
                             )
                         }
-                    }                }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -337,7 +347,6 @@ fun AddFieldDialog(
                 }
             }
         },
-        dismissButton = null,
     )
 }
 
@@ -416,20 +425,10 @@ private fun ImagePreviewBox(
     }
 }
 
-/** 图片相对水印块的位置 9 宫格（**水印块是母体**，用户 2026-12-08 定版）。
- *
- * 图片位置存在水印块自身坐标系里，按块旋转角在物理像素空间旋转，
- * 所以手机横过来、倒过来，图片与块的相对位置都不变。
- * 格子语义：
- * - 上排 = 水印块**上方**（y 为负，越上越远）；中排 = 块内；下排 = 块**下方**
- * - 左右同理（x 超出 0..1 = 块外侧）
- * 选中态按最近格判定。 */
+/** 以正立取景框为参照。拖动形成自由位置以后，不再高亮一个并未吸附的格子。 */
 @Composable
-private fun ImageAnchorGrid(x: Float, y: Float, onPick: (Float, Float) -> Unit) {
-    // x: -0.4=块左侧、0.5=块内居中、1.4=块右侧
-    // y: -0.5=图片底边贴块顶沿（默认）、0.5=块内、1.5=图片顶边贴块底沿
-    val xs = listOf(-0.4f, 0.5f, 1.4f)
-    val ys = listOf(-0.5f, 0.5f, 1.5f)
+private fun ImageAnchorGrid(field: WatermarkField, onPick: (Float, Float) -> Unit) {
+    val stops = listOf(0f, 0.5f, 1f)
     val labels = listOf(
         I18n.t("左上"), I18n.t("上"), I18n.t("右上"),
         I18n.t("左"), I18n.t("中"), I18n.t("右"),
@@ -445,10 +444,11 @@ private fun ImageAnchorGrid(x: Float, y: Float, onPick: (Float, Float) -> Unit) 
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         var idx = 0
-        ys.forEach { gy ->
+        stops.forEach { gy ->
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                xs.forEach { gx ->
-                    val selected = abs(x - gx) < 0.5f && abs(y - gy) < 0.6f
+                stops.forEach { gx ->
+                    val selected = field.imagePosition == ImagePositionMode.FRAME_GRID &&
+                        field.imageX == gx && field.imageY == gy
                     Box(
                         Modifier
                             .weight(1f)
@@ -477,12 +477,11 @@ private fun ImageAnchorGrid(x: Float, y: Float, onPick: (Float, Float) -> Unit) 
                 }
             }
         }
-        // 说明「上」= 块上方（默认位置就贴在那里）
         Text(
-            I18n.t("「上」= 水印块上方；「中」= 块内"),
+            I18n.t("按取景框定位"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
+            modifier = Modifier.align(Alignment.CenterHorizontally),
         )
     }
 }

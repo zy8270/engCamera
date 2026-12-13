@@ -21,9 +21,13 @@ import androidx.lifecycle.viewModelScope
 import com.engcamera.EngCameraApp
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.FieldType
+import com.engcamera.data.FrameRatio
 import com.engcamera.data.ThemeMode
 import com.engcamera.data.WatermarkState
 import com.engcamera.scan.BarcodeAnalyzer
+import com.engcamera.plugin.QrPluginManager
+import com.engcamera.plugin.QrStatus
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.engcamera.sensor.GravitySensor
 import com.engcamera.util.MediaSaver
 import com.engcamera.util.VideoWatermarker
@@ -55,6 +59,7 @@ data class CameraUiState(
     val flashIndex: Int = 0,
     val frontCamera: Boolean = false,
     val videoMode: Boolean = false,
+    val frameRatio: FrameRatio = FrameRatio.STANDARD,
     val recording: Boolean = false,
     val recordingSeconds: Int = 0,
     /**
@@ -130,6 +135,10 @@ data class CameraUiState(
     /** 合成进度 0f..1f（进度弹窗的圆环与百分比） */
     val collageProgressFraction: Float = 0f,
 ) {
+    val canChangeFrameRatio: Boolean
+        get() = !recording && !capturing && !confirming && !annotating &&
+            !collageCapturing && !collageSaving && !collagePreviewOpen
+
     /** 添加水印模式的一个待处理项（照片或视频） */
     data class AnnotateItem(
         val uri: android.net.Uri,
@@ -288,8 +297,26 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     /** 临时挂起相机前的倍率（确认标注/添加水印/拼图预览进出用） */
     private var zoomBeforePause: Float? = null
 
-    private val analyzer = BarcodeAnalyzer { content -> onBarcode(content) }
-    fun barcodeAnalyzer(): BarcodeAnalyzer = analyzer
+    internal val qrPlugin = QrPluginManager(context, viewModelScope, ::onBarcode)
+    private var analysisBound = false
+    fun barcodeAnalyzer(): BarcodeAnalyzer? = qrPlugin.analyzer.takeIf { analysisBound && !ui.value.videoMode }
+
+    init {
+        // 下载每次刷新都不应重绑相机。录像、拍照和标注期间暂缓调整 CameraX 用例。
+        viewModelScope.launch {
+            combine(qrPlugin.state, ui) { plugin, camera ->
+                val wanted = plugin.status == QrStatus.INSTALLED && plugin.enabled &&
+                    !plugin.connectionFailed && !camera.videoMode
+                wanted to camera.canChangeFrameRatio
+            }.distinctUntilChanged().collect { (wanted, safe) ->
+                if (!wanted) clearBarcode()
+                if (safe && analysisBound != wanted) {
+                    analysisBound = wanted
+                    rebind?.invoke()
+                }
+            }
+        }
+    }
 
     private var activeRecording: Recording? = null
 
@@ -357,7 +384,18 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     private var videoWatermarkSnapshot: VideoSnapshot? = null
     private var rollTimelineJob: Job? = null
 
+    var frameRatioReady = false
+        private set
+
     init {
+        // 与相机初始化并行。两者都就绪后才首次绑定，避免首张拍成默认比例。
+        viewModelScope.launch {
+            val ratio = container.repository.readFrameRatio()
+            frameRatioReady = true
+            _ui.update { it.copy(frameRatio = ratio) }
+            engine?.frameRatio = ratio
+            rebind?.invoke()
+        }
         // 启动时每天核对一次 GitHub Release 最新版本（用户需求 2026-10-22）：
         // 当天已查过直接用 DataStore 缓存，联网失败下次启动重试
         viewModelScope.launch {
@@ -439,6 +477,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
 
     fun attachEngine(e: CameraEngine) {
         engine = e
+        e.frameRatio = _ui.value.frameRatio
         // 画质记忆（v0.6.26，用户反馈 2026-11-15「每次启动拍照画质都变最高」）：
         // 引擎的 photoQuality 默认 null = 不限制 = 挑 4:3 最大档，所以进程重启/离开
         // 相机页回来都会回到最高档。这里挂上待恢复标志，等 onEngineBound（相机 info
@@ -517,16 +556,16 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         var changed = false
         val photoLabel = container.repository.photoQualityLabel.value
         if (photoLabel.isNotBlank() && photoQs.isNotEmpty()) {
-            val idx = photoQs.indexOfFirst { it.label == photoLabel }
+            val idx = photoQs.indexOfFirst { it.preferenceKey == photoLabel }
             // idx<0 = 该档在当前镜头不存在（切了镜头/换了设备），保持引擎默认
-            if (idx >= 0 && photoQs[idx].label != e.photoQuality?.label) {
+            if (idx >= 0 && photoQs[idx].preferenceKey != e.photoQuality?.preferenceKey) {
                 e.photoQuality = photoQs[idx]
                 changed = true
             }
         }
         val videoLabel = container.repository.videoQualityLabel.value
         if (videoLabel.isNotBlank() && videoQs.isNotEmpty()) {
-            val idx = videoQs.indexOfFirst { it.label == videoLabel }
+            val idx = videoQs.indexOfFirst { it.matchesPreference(videoLabel) }
             if (idx >= 0 && videoQs[idx].quality != e.videoQuality.quality) {
                 e.videoQuality = videoQs[idx]
                 changed = true
@@ -594,7 +633,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         // **列表为空时不要动字段**：provider 未 init 时 getSupportedPhotoQualities()
         // 返回空表，此时若照旧赋 null，会把待恢复的档位抹掉（上一版"重启还是最高"的帮凶）
         val photoQs = e.getSupportedPhotoQualities()
-        val photoIdx = photoQs.indexOfFirst { it.label == e.photoQuality?.label }
+        val photoIdx = photoQs.indexOfFirst { it.preferenceKey == e.photoQuality?.preferenceKey }
             .let { if (it < 0) 0 else it }
         if (photoQs.isNotEmpty()) e.photoQuality = photoQs.getOrNull(photoIdx)
         // 电子变焦：收集 zoomState 回流（重绑换相机实例时重挂收集）。
@@ -650,6 +689,15 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         }
     }
 
+    fun selectFrameRatio(ratio: FrameRatio) {
+        val st = _ui.value
+        if (!frameRatioReady || !st.canChangeFrameRatio || ratio == st.frameRatio) return
+        engine?.frameRatio = ratio
+        _ui.update { it.copy(frameRatio = ratio, showQualityMenu = false) }
+        container.repository.rememberFrameRatio(ratio)
+        rebind?.invoke()
+    }
+
     /** 选择录像画质并重绑 */
     fun selectVideoQuality(index: Int) {
         val e = engine ?: return
@@ -660,7 +708,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         qualityChosenSinceAttach = true
         pendingQualityRestore = false
         qualityRestoreJob?.cancel()
-        container.repository.rememberVideoQuality(qualities[index].label)
+        container.repository.rememberVideoQuality(qualities[index].preferenceKey)
         _ui.update { it.copy(videoQualityIndex = index, showQualityMenu = false) }
         rebind?.invoke()
     }
@@ -675,7 +723,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         qualityChosenSinceAttach = true
         pendingQualityRestore = false
         qualityRestoreJob?.cancel()
-        container.repository.rememberPhotoQuality(qualities[index].label)
+        container.repository.rememberPhotoQuality(qualities[index].preferenceKey)
         _ui.update { it.copy(photoQualityIndex = index, showQualityMenu = false) }
         rebind?.invoke()
     }
@@ -742,6 +790,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         }
 
     override fun selectProject(id: String) = container.repository.selectProject(id)
+
+    override fun reorderProjects(ids: List<String>) = container.repository.reorderProjects(ids)
 
     override fun createProject(name: String, nameEdited: Boolean) = container.repository.createProject(name, nameEdited)
 
@@ -1199,6 +1249,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     }
 
     fun stopEverything() {
+        qrPlugin.pause()
+        clearBarcode()
         // 记住当前倍率（「恢复上次倍率」用）：ON_PAUSE（按 Home/切后台）也会走到这里，
         // 比 detachEngine 更可靠——退出页面走 detachEngine 时同样会记一次
         container.repository.rememberLastZoom(_ui.value.zoomRatio)
@@ -1423,7 +1475,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     private var lastBubbleAt = 0L
     private var bubbleHideJob: Job? = null
 
+    private fun clearBarcode() {
+        bubbleHideJob?.cancel()
+        lastBubbleContent = null
+        if (_ui.value.bubble != null) _ui.update { it.copy(bubble = null) }
+    }
+
     private fun onBarcode(content: String) {
+        if (!analysisBound || cameraPaused || ui.value.videoMode || !ui.value.canChangeFrameRatio) return
         val now = SystemClock.elapsedRealtime()
         if (content == lastBubbleContent && now - lastBubbleAt < COOLDOWN_MS) return
         lastBubbleContent = content
@@ -1436,8 +1495,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         }
     }
 
-    fun copyBubble() {
-        val text = _ui.value.bubble ?: return
+    fun copyBubble(text: String) {
+        // 前一条结果淡出期间不能把后一条结果写入剪贴板。
+        if (_ui.value.bubble != text) return
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("qrcode", text))
         _ui.update { it.copy(bubble = null, toast = I18n.t("已复制")) }
@@ -2790,7 +2850,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                 kotlinx.coroutines.runBlocking { container.repository.persistStateToDisk() }
             }
         }
-        analyzer.release()
+        qrPlugin.release()
         runCatching { shutterPlayer?.release() }
         shutterPlayer = null
         super.onCleared()

@@ -46,8 +46,11 @@ class LocationSource(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // 持久化缓存：上次定位文本/天气/坐标。弱网或未定位时启动直接用缓存，不清空
-    private var cachedLat = 0.0
-    private var cachedLon = 0.0
+    // 搜索跟随定位点变化，即使地址反查尚未完成或未返回地址。
+    private val _coordinates = MutableStateFlow(0.0 to 0.0)
+    val coordinates: StateFlow<Pair<Double, Double>> = _coordinates.asStateFlow()
+    private val cachedLat get() = _coordinates.value.first
+    private val cachedLon get() = _coordinates.value.second
     private var lastLocation: Location? = null
 
     init {
@@ -61,9 +64,13 @@ class LocationSource(private val context: Context) {
                 if (prefs[booleanPreferencesKey("location_ever_granted")] == true) {
                     everGrantedLocation = true
                 }
-                cachedLat = prefs[doublePreferencesKey("last_lat")] ?: 0.0
-                cachedLon = prefs[doublePreferencesKey("last_lon")] ?: 0.0
-                if (!savedText.isNullOrBlank()) {
+                // 启动阶段实时定位有可能比读取磁盘更早完成。
+                val restored = _coordinates.compareAndSet(
+                    0.0 to 0.0,
+                    (prefs[doublePreferencesKey("last_lat")] ?: 0.0) to
+                        (prefs[doublePreferencesKey("last_lon")] ?: 0.0),
+                )
+                if (restored && !savedText.isNullOrBlank()) {
                     hasAddress = true
                     _text.value = savedText
                     // 有历史定位文本=此前拿到过权限（升级上来的存量用户，新键还是空的）
@@ -99,12 +106,6 @@ class LocationSource(private val context: Context) {
      */
     private val _addressParts = MutableStateFlow(AddressParts())
     val addressParts: StateFlow<AddressParts> = _addressParts.asStateFlow()
-
-    /**
-     * 当前已知坐标（v0.6.55，位置搜索用）：位置搜索弹窗按「由近到远」给结果排序，
-     * 需要拿当前位置当参照。0,0 = 还没有任何定位（此时搜索按原始相关度排序）。
-     */
-    fun currentCoords(): Pair<Double, Double> = cachedLat to cachedLon
 
     /**
      * 系统「定位」总开关是否关闭（v0.6.14 用户反馈"已授权定位却拿不到定位"）：
@@ -892,8 +893,7 @@ class LocationSource(private val context: Context) {
             }
             return
         }
-        cachedLat = location.latitude
-        cachedLon = location.longitude
+        _coordinates.value = location.latitude to location.longitude
         lastLocation = location
         cachedAtMs = System.currentTimeMillis()
         hintDismissed = false // 定位真恢复了：复位，下次再出问题还会提示一次

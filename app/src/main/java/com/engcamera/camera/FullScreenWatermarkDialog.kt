@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -51,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.engcamera.data.FullScreenWatermark
 import com.engcamera.i18n.I18n
+import com.engcamera.ui.Disclosure
+import com.engcamera.ui.disclosureArrow
 import com.engcamera.util.FullScreenWatermarkRenderer
 import kotlin.math.roundToInt
 
@@ -252,13 +253,13 @@ fun FullScreenWatermarkDialog(
                         modifier = Modifier.weight(1f),
                     )
                     Icon(
-                        if (optionsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        Icons.Default.ExpandMore,
                         contentDescription = if (optionsExpanded) I18n.t("收起") else I18n.t("展开"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(22.dp).disclosureArrow(optionsExpanded),
                     )
                 }
-                if (optionsExpanded) {
+                Disclosure(optionsExpanded) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {

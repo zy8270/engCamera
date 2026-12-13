@@ -19,7 +19,7 @@ app/keystore.properties
 .idea/
 base.apk
 /*.apk
-test/
+/test/
 imgcache/
 .smoke/
 

@@ -85,5 +85,4 @@ val ChromeHint = Color(0xB3FFFFFF)       // 提示文字/占位图标
 val ChromeIcon = Color(0xCCFFFFFF)       // 浮层图标
 val ChromeDanger = Color(0xFFFF5252)     // 录像红
 val ChromeAmber = Color(0xFFFFD54F)      // 闪光灯开启
-val ChromeBrand = Color(0xCC1D4E89)      // 品牌蓝浮层（扫码气泡）
 val ChromeThumbBg = Color(0xFF333333)    // 缩略图占位底

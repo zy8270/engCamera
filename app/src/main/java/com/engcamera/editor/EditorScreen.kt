@@ -15,9 +15,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -62,7 +63,6 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.LocationOff
@@ -149,6 +149,8 @@ import com.engcamera.data.parseAddressKeys
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.TemplateBackend
 import com.engcamera.data.WatermarkTemplates
+import com.engcamera.ui.Disclosure
+import com.engcamera.ui.disclosureArrow
 import com.engcamera.ui.theme.LocalAppDarkTheme
 import com.engcamera.watermark.WatermarkRenderer
 import kotlin.math.roundToInt
@@ -728,69 +730,73 @@ fun EditorScreen(
                     // 首次组合的旧值——必须经 rememberUpdatedState 取最新；也不能把 fields
                     // 放进 key（拖动排序中 move 会改列表，重启手势会断拖）
                     val fieldsNow by rememberUpdatedState(state.fields)
-                    Column {
-                    FieldRow(
-                        field = field,
-                        offsetY = if (isDragging) dragOffset else 0f,
-                        elevated = isDragging,
-                        onToggle = { vm.setEnabled(field.id, !field.enabled) },
-                        onEdit = {
-                            // 图片字段（v0.6.63）走图片对话框；文字字段走原对话框
-                            if (field.type == FieldType.IMAGE) editingImageField = field
-                            else editingField = field
-                        },
-                        onDelete = { vm.remove(field.id) },
-                        modifier = Modifier
-                            .zIndex(if (isDragging) 1f else 0f)
-                            .pointerInput(field.id, state.fields.size) {
-                                // 用当前行实际高度做步进交换，不依赖 listState.layoutInfo
-                                // （避免 move 后布局信息尚未更新导致的位置竞态）
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = {
-                                        draggingId = field.id
-                                        dragOffset = 0f
-                                    },
-                                    onDrag = { change, amount ->
-                                        change.consume()
-                                        if (draggingId != field.id) return@detectDragGesturesAfterLongPress
-                                        dragOffset += amount.y
-                                        val from = fieldsNow.indexOfFirst { it.id == field.id }
-                                        if (from < 0) return@detectDragGesturesAfterLongPress
-                                        val rowH = size.height.toFloat()
-                                        if (rowH <= 0) return@detectDragGesturesAfterLongPress
-                                        // 拖过半行高度即与相邻行交换，offset 补偿保持视觉跟手
-                                        if (dragOffset >= rowH / 2 && from < fieldsNow.size - 1) {
-                                            vm.move(from, from + 1)
-                                            dragOffset -= rowH
-                                        } else if (dragOffset <= -rowH / 2 && from > 0) {
-                                            vm.move(from, from - 1)
-                                            dragOffset += rowH
-                                        }
-                                    },
-                                    onDragEnd = {
-                                        draggingId = null
-                                        dragOffset = 0f
-                                    },
-                                    onDragCancel = {
-                                        draggingId = null
-                                        dragOffset = 0f
-                                    },
-                                )
-                            },
+                    // 把让位动画挂在 LazyColumn 的直接子项；手里的一项始终直接跟随手指。
+                    val movement = if (isDragging) Modifier.zIndex(1f) else Modifier.animateItem(
+                        fadeInSpec = null, placementSpec = tween(160), fadeOutSpec = null,
                     )
-                    // 防伪码入口（v0.6.16，用户需求）：紧贴在「计数」字段下方。
-                    // 没有计数字段的模板（打卡系列）在列表末尾兜底补一行
-                    if (field.type == FieldType.COUNT) {
-                        AntiFakeRow(
-                            enabled = state.marksEnabled,
-                            antiFakeOn = state.antiFake,
-                            manualCode = state.antiFakeCode,
-                            badgeEnabled = state.brandBadge,
-                            watermarkTooHigh = state.anchorY < 0.75f,
-                            onToggle = vm::setMarksEnabled,
-                            onOpen = { showAntiFakeDialog = true },
+                    Column(movement) {
+                        FieldRow(
+                            field = field,
+                            style = state.style,
+                            offsetY = { if (isDragging) dragOffset else 0f },
+                            elevated = isDragging,
+                            onToggle = { vm.setEnabled(field.id, !field.enabled) },
+                            onEdit = {
+                                // 图片字段（v0.6.63）走图片对话框；文字字段走原对话框
+                                if (field.type == FieldType.IMAGE) editingImageField = field
+                                else editingField = field
+                            },
+                            onDelete = { vm.remove(field.id) },
+                            modifier = Modifier
+                                .pointerInput(field.id, state.fields.size) {
+                                    // 用当前行实际高度做步进交换，不依赖 listState.layoutInfo
+                                    // （避免 move 后布局信息尚未更新导致的位置竞态）
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            draggingId = field.id
+                                            dragOffset = 0f
+                                        },
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            if (draggingId != field.id) return@detectDragGesturesAfterLongPress
+                                            dragOffset += amount.y
+                                            val from = fieldsNow.indexOfFirst { it.id == field.id }
+                                            if (from < 0) return@detectDragGesturesAfterLongPress
+                                            val rowH = size.height.toFloat()
+                                            if (rowH <= 0) return@detectDragGesturesAfterLongPress
+                                            // 拖过半行高度即与相邻行交换，offset 补偿保持视觉跟手
+                                            if (dragOffset >= rowH / 2 && from < fieldsNow.size - 1) {
+                                                vm.move(from, from + 1)
+                                                dragOffset -= rowH
+                                            } else if (dragOffset <= -rowH / 2 && from > 0) {
+                                                vm.move(from, from - 1)
+                                                dragOffset += rowH
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            draggingId = null
+                                            dragOffset = 0f
+                                        },
+                                        onDragCancel = {
+                                            draggingId = null
+                                            dragOffset = 0f
+                                        },
+                                    )
+                                },
                         )
-                    }
+                        // 防伪码入口（v0.6.16，用户需求）：紧贴在「计数」字段下方。
+                        // 没有计数字段的模板（打卡系列）在列表末尾兜底补一行
+                        if (field.type == FieldType.COUNT) {
+                            AntiFakeRow(
+                                enabled = state.marksEnabled,
+                                antiFakeOn = state.antiFake,
+                                manualCode = state.antiFakeCode,
+                                badgeEnabled = state.brandBadge,
+                                watermarkTooHigh = state.anchorY < 0.75f,
+                                onToggle = vm::setMarksEnabled,
+                                onOpen = { showAntiFakeDialog = true },
+                            )
+                        }
                     }
                 }
 
@@ -1043,6 +1049,7 @@ fun EditorScreen(
 
     com.engcamera.projectgroup.ProjectGroupSelector(
         visible = showProjectGroups,
+        dynamic = dynamic,
         handler = vm,
         onDismiss = { showProjectGroups = false },
     )
@@ -1161,7 +1168,7 @@ private fun AntiFakeDialog(
     LaunchedEffect(badgeFile) {
         if (badgeFile.isNotBlank()) textExpanded = false
     }
-    AlertDialog(
+    EditorDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(
@@ -1296,9 +1303,9 @@ private fun AntiFakeDialog(
                             )
                             Icon(
                                 // 展开时 V 标翻转（与模板选项折叠组同款交互）
-                                if (textExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                Icons.Default.KeyboardArrowDown,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(16.dp).disclosureArrow(textExpanded),
                             )
                         }
                     }
@@ -1350,45 +1357,47 @@ private fun AntiFakeDialog(
                         )
                     }
                 }
-                // 角标大小拉杆（v0.6.40，用户需求 2026-11-22）：只有导入了自定义图片才出现——
-                // 文字角标的大小由版面反解（撑满固定宽度），调它没有意义
-                if (badgeFile.isNotBlank()) {
-                    SizeSliderRow(
-                        label = I18n.t("角标大小"),
-                        value = badgeScale,
-                        range = 0.4f..2f,
-                        onValueChange = onBadgeScaleChange,
-                    )
-                }
-                // ---------- 文字编辑抽屉 ----------
-                // 只在未使用自定义图片时展开（v0.6.42）：选了图片后「编辑文字」按钮已隐藏，
-                // 若抽屉还开着就会出现"没有入口却显示着输入框"的错乱状态
-                AnimatedVisibility(visible = textExpanded && badgeFile.isBlank()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(
-                            value = badgeLine1,
-                            onValueChange = onLine1Change,
-                            label = { Text(I18n.t("第一行（默认：{d}）").replace("{d}", com.engcamera.util.BottomMarks.DEFAULT_LINE1)) },
-                            placeholder = { Text(com.engcamera.util.BottomMarks.DEFAULT_LINE1) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                Column {
+                    // 角标大小拉杆（v0.6.40，用户需求 2026-11-22）：只有导入了自定义图片才出现——
+                    // 文字角标的大小由版面反解（撑满固定宽度），调它没有意义
+                    Disclosure(badgeFile.isNotBlank()) {
+                        SizeSliderRow(
+                            label = I18n.t("角标大小"),
+                            value = badgeScale,
+                            range = 0.4f..2f,
+                            onValueChange = onBadgeScaleChange,
                         )
-                        OutlinedTextField(
-                            value = badgeLine2,
-                            onValueChange = onLine2Change,
-                            label = { Text(I18n.t("第二行（默认：{d}）").replace("{d}", com.engcamera.util.BottomMarks.DEFAULT_LINE2)) },
-                            placeholder = { Text(com.engcamera.util.BottomMarks.DEFAULT_LINE2) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = badgePill,
-                            onValueChange = onPillChange,
-                            label = { Text(I18n.t("角标文字（默认：{d}）").replace("{d}", com.engcamera.util.BottomMarks.DEFAULT_PILL)) },
-                            placeholder = { Text(com.engcamera.util.BottomMarks.DEFAULT_PILL) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                    }
+                    // ---------- 文字编辑抽屉 ----------
+                    // 只在未使用自定义图片时展开（v0.6.42）：选了图片后「编辑文字」按钮已隐藏，
+                    // 若抽屉还开着就会出现"没有入口却显示着输入框"的错乱状态
+                    Disclosure(textExpanded && badgeFile.isBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = badgeLine1,
+                                onValueChange = onLine1Change,
+                                label = { Text(I18n.t("第一行（默认：{d}）").replace("{d}", com.engcamera.util.BottomMarks.DEFAULT_LINE1)) },
+                                placeholder = { Text(com.engcamera.util.BottomMarks.DEFAULT_LINE1) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = badgeLine2,
+                                onValueChange = onLine2Change,
+                                label = { Text(I18n.t("第二行（默认：{d}）").replace("{d}", com.engcamera.util.BottomMarks.DEFAULT_LINE2)) },
+                                placeholder = { Text(com.engcamera.util.BottomMarks.DEFAULT_LINE2) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = badgePill,
+                                onValueChange = onPillChange,
+                                label = { Text(I18n.t("角标文字（默认：{d}）").replace("{d}", com.engcamera.util.BottomMarks.DEFAULT_PILL)) },
+                                placeholder = { Text(com.engcamera.util.BottomMarks.DEFAULT_PILL) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }
@@ -1469,7 +1478,7 @@ private fun LogoRow(
     )
     // logo 大小拉杆（v0.6.40，用户需求 2026-11-22：从「模板选项」搬到工程名称字段编辑内）。
     // 只在开关打开时出现——关着调大小没有可看的效果
-    if (logoEnabled) {
+    Disclosure(logoEnabled) {
         SizeSliderRow(
             label = I18n.t("logo大小"),
             value = logoSize,
@@ -1516,7 +1525,8 @@ private fun ProjectGroupIcon(modifier: Modifier = Modifier) {
 @Composable
 private fun FieldRow(
     field: WatermarkField,
-    offsetY: Float,
+    style: WatermarkStyle,
+    offsetY: () -> Float,
     elevated: Boolean,
     onToggle: () -> Unit,
     onEdit: () -> Unit,
@@ -1531,7 +1541,7 @@ private fun FieldRow(
         shadowElevation = if (elevated) 8.dp else 0.dp,
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer { translationY = offsetY },
+            .graphicsLayer { translationY = offsetY() },
     ) {
         Row(
             Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1564,7 +1574,7 @@ private fun FieldRow(
                     }
                     // 时间/位置/天气被手动定格（值非空）时提示：不会自动刷新
                     if ((field.type == FieldType.DATETIME || field.type == FieldType.LOCATION ||
-                            field.type == FieldType.WEATHER) && field.value.isNotBlank()
+                            field.type == FieldType.WEATHER) && (field.value.isNotBlank() || field.pickedAddress != null)
                     ) {
                         Spacer(Modifier.width(6.dp))
                         Text(
@@ -1589,12 +1599,21 @@ private fun FieldRow(
                     // （用户需求 2026-12-09：显示 xxpx × xxpx）
                     if (field.type == FieldType.IMAGE) {
                         imageFieldSubtitle(field)
+                    } else if (field.type == FieldType.LOCATION && field.pickedAddress != null) {
+                        assembleAddress(
+                            field.pickedAddress, style.addressOrder, style.addressHidden,
+                            style.showLatLng, style.addressDotSep,
+                        )
                     } else {
                         field.value
                     }.ifBlank {
                         when (field.type) {
                             FieldType.DATETIME -> I18n.t("拍照时自动填写时间")
-                            FieldType.LOCATION -> I18n.t("自动定位（可点此处手动编辑）")
+                            FieldType.LOCATION -> if (field.pickedAddress != null) {
+                                I18n.t("已选地点，当前地址层级已隐藏")
+                            } else {
+                                I18n.t("自动定位（可点此处手动编辑）")
+                            }
                             FieldType.COUNT -> I18n.t("每次拍照自动 +1")
                             FieldType.WEATHER -> I18n.t("自动获取天气（可手动填写）")
                             // 盾牌验证行（v0.6.42）：留空即用默认文案，别显示「未填写」
@@ -1821,6 +1840,8 @@ private fun EditFieldDialog(
             // 位置（用户需求 2026-11-12）：预填**当前正在应用的地址**（按地址选项的开关/顺序
             // 拼装过的结果），而不是自动定位的完整原文——开关的优先级高于完整地址信息。
             // 没拿到结构化数据（老数据/离线）才退回自动定位原文。
+            field.type == FieldType.LOCATION && field.pickedAddress != null ->
+                assembleAddress(field.pickedAddress, addressOrder, addressHidden, showLatLngOn, addressDotSep)
             field.type == FieldType.LOCATION && field.value.isBlank() ->
                 assembledLocation(
                     DynamicValues(location = autoLocation, addressParts = addressParts),
@@ -1921,7 +1942,7 @@ private fun EditFieldDialog(
      * 所以这里必须同时满足：字段类型是自动类型 + 确实被用户改过（或原本就有手动值）。
      */
     fun willBeCustom(): Boolean = field.type in AUTO_FIELD_TYPES &&
-        (inputEdited || (!autoFilled && field.value.isNotBlank()))
+        (inputEdited || pickedParts != null || (!autoFilled && field.value.isNotBlank()))
     var isTitle by remember(field.id) { mutableStateOf(field.isTitle) }
     // 时间字段手动值二次确认：非空时间会定格后续所有拍照，防误触（预填值+随手点确定）
     var confirmTimeFreeze by remember(field.id) { mutableStateOf(false) }
@@ -1986,7 +2007,7 @@ private fun EditFieldDialog(
         ActivityResultContracts.PickVisualMedia(),
     ) { uri -> if (uri != null) onPickImage(uri) }
 
-    AlertDialog(
+    EditorDialog(
         onDismissRequest = onDismiss,
         // 标题右侧放「刷新定位 / 刷新天气」（用户需求 2026-11-12）：原来按钮在内容区底部，
         // 点完还要往下滚才看得到结果；移到标题栏与标题同高，一眼可见且不占正文空间
@@ -2080,7 +2101,12 @@ private fun EditFieldDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = if (field.isTitle && logoSupported) {
+                    Modifier.verticalScroll(rememberScrollState())
+                } else Modifier,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 if (field.isTitle && logoSupported) {
                     // 品牌 logo（v0.6.16，用户拍板位置）：标题字段的「标签」输入框换成三元素——
                     // 标题的字段名本来就不显示在水印上，这个输入框没有意义。
@@ -2167,6 +2193,8 @@ private fun EditFieldDialog(
                         onValueChange = { v ->
                             // 计数只允许纯数字；手动输入即停止跟随刷新值
                             valueTfv = v
+                            // 挪光标或选中文字不影响所选地点的地址层级。
+                            if (isLocation && v.text == value) return@OutlinedTextField
                             value = if (isCount) v.text.filter { it.isDigit() }.take(6) else v.text
                             followLocation = false
                             followWeather = false
@@ -2184,6 +2212,8 @@ private fun EditFieldDialog(
                                 when {
                                     isCount -> I18n.t("数值（纯数字，每次拍照保存后自动 +1）")
                                     isDateTime -> I18n.t("时间")
+                                    isLocation && pickedParts != null && value.isBlank() ->
+                                        I18n.t("已选地点，当前地址层级已隐藏")
                                     isLocation -> I18n.t("位置（留空 = 拍照时自动定位）")
                                     isWeather -> I18n.t("天气（留空 = 拍照时自动获取）")
                                     isVerify -> I18n.t("验证文字（留空 = 已验证照片真实性）")
@@ -2446,18 +2476,20 @@ private fun EditFieldDialog(
         )
     }
 
-    // 位置搜索（v0.6.55，用户需求 2026-12-04）：搜索服务结果按城市分组、由近到远；
-    // 输入为空时展示搜索历史（可逐条删除）
     if (showLocationSearch) {
         LocationSearchDialog(
             onDismiss = { showLocationSearch = false },
             onPick = { r ->
-                // 用户主动挑选搜索结果 = 自定义（与打字同语义）。
-                // v0.6.57：同时记住这个地点的结构化 parts——之后改地址层级开关，
-                // 重拼的是**它**，不是实时 GPS 位置（用户实测 2026-12-05）。
-                // 历史记录只有纯文本、没有 parts（空结构），此时清掉，退回实时定位
-                pickedParts = r.parts.takeIf { it.hasStructured() }
-                markUserEdit(r.text)
+                // 停止跟随先前发起的定位刷新，避免迟到的 GPS 结果冲掉新选择。
+                followLocation = false
+                // 仅选中后按当前地址开关拼装。关闭全部层级时仍保留选中的地点，
+                // 之后重开层级能恢复它。手输地址和旧版纯文本历史原样回填。
+                val selected = r.parts.takeIf { it.hasStructured() || it.hasCoords() }
+                pickedParts = selected
+                markUserEdit(
+                    selected?.let { assembleAddress(it, addressOrder, addressHidden, showLatLngOn, addressDotSep) }
+                        ?: r.text,
+                )
                 showLocationSearch = false
             },
         )
@@ -2999,45 +3031,55 @@ private fun DateTimeWheelDialog(
     // 秒（v0.6.56，用户需求 2026-12-05）：默认格式含 ss，之前只能选到分、秒恒 00
     var second by remember { mutableIntStateOf(initCal.get(java.util.Calendar.SECOND)) }
 
-    AlertDialog(
+    EditorDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(if (step == 0) I18n.t("选择日期") else I18n.t("选择时间"))
         },
         text = {
-            Column {
-                if (step == 0) {
-                    CalendarMonthView(
-                        year = year,
-                        month = month,
-                        selectedDay = day,
-                        onPrevMonth = {
-                            if (month == 0) { year--; month = 11 } else month--
-                        },
-                        onNextMonth = {
-                            if (month == 11) { year++; month = 0 } else month++
-                        },
-                        onPickDay = { d ->
-                            day = d
-                            // 点日期即自动进入下一步（用户明确要求，省掉一次确认）
-                            step = 1
-                        },
-                    )
-                } else {
-                    Text(
-                        I18n.t("已选 {d}").replace("{d}", "%d-%02d-%02d".format(year, month + 1, day)),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    TimeWheelPicker(
-                        hour = hour,
-                        minute = minute,
-                        second = second,
-                        onHourChange = { hour = it },
-                        onMinuteChange = { minute = it },
-                        onSecondChange = { second = it },
-                    )
+            AnimatedContent(
+                targetState = step,
+                transitionSpec = {
+                    (fadeIn(tween(120, delayMillis = 60)) togetherWith fadeOut(tween(90)))
+                        .using(SizeTransform { _, _ -> tween(180) })
+                },
+                label = "dateTimeStep",
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) { page ->
+                Column {
+                    if (page == 0) {
+                        CalendarMonthView(
+                            year = year,
+                            month = month,
+                            selectedDay = day,
+                            onPrevMonth = {
+                                if (month == 0) { year--; month = 11 } else month--
+                            },
+                            onNextMonth = {
+                                if (month == 11) { year++; month = 0 } else month++
+                            },
+                            onPickDay = { d ->
+                                day = d
+                                // 点日期即自动进入下一步（用户明确要求，省掉一次确认）
+                                step = 1
+                            },
+                        )
+                    } else {
+                        Text(
+                            I18n.t("已选 {d}").replace("{d}", "%d-%02d-%02d".format(year, month + 1, day)),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        TimeWheelPicker(
+                            hour = hour,
+                            minute = minute,
+                            second = second,
+                            onHourChange = { hour = it },
+                            onMinuteChange = { minute = it },
+                            onSecondChange = { second = it },
+                        )
+                    }
                 }
             }
         },
@@ -3097,7 +3139,7 @@ private fun CalendarMonthView(
         todayCal.get(java.util.Calendar.MONTH) == month
     val todayDay = todayCal.get(java.util.Calendar.DAY_OF_MONTH)
 
-    Column {
+    Column(Modifier.animateContentSize(tween(160))) {
         // 月份切换行
         Row(
             Modifier.fillMaxWidth(),
@@ -3207,22 +3249,20 @@ private fun TimeWheelPicker(
 
     @Composable
     fun wheel(count: Int, current: Int, onChange: (Int) -> Unit) {
-        val listState = rememberLazyListState()
+        // 初始化直接落在当前值。每次跨过一格都重启 scrollToItem 会打断吸附。
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex = current)
+        val latestValue by rememberUpdatedState(current)
+        val latestChange by rememberUpdatedState(onChange)
         val fling = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(listState)
         // 用 contentPadding 上下各留 2 格（= (5-1)/2）把首尾项也顶到正中——
         // 比"首尾垫空 item"干净：列表索引 == 数值，吸附后 firstVisibleItemIndex
         // 就是正中的那个值，不用再做 ±pad 换算（v0.6.55）
         val pad = visibleCount / 2
-        LaunchedEffect(current) {
-            if (listState.firstVisibleItemIndex != current && !listState.isScrollInProgress) {
-                listState.scrollToItem(current)
-            }
-        }
         LaunchedEffect(listState) {
             snapshotFlow { listState.firstVisibleItemIndex }
                 .collect { idx ->
                     val v = idx.coerceIn(0, count - 1)
-                    if (v != current) onChange(v)
+                    if (v != latestValue) latestChange(v)
                 }
         }
         Box(
@@ -3256,7 +3296,7 @@ private fun TimeWheelPicker(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            "%02d".format(v),
+                            remember(v) { "%02d".format(v) },
                             style = MaterialTheme.typography.titleMedium,
                             color = if (v == current) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,

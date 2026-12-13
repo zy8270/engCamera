@@ -42,6 +42,7 @@ enum class AutoScrollDirection {
 
 data class GalleryState(
     val items: List<MediaSaver.MediaEntry> = emptyList(),
+    val loading: Boolean = true,
     val mode: SelectionMode = SelectionMode.BROWSE,
     val selected: Set<Uri> = emptySet(),
     val paintMode: PaintMode = PaintMode.SELECT,
@@ -55,7 +56,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = (app as EngCameraApp).container.repository
 
-    /** 网格列数（捏合后记忆，3-5 列） */
+    /** 网格列数（捏合后记忆，3-6 列） */
     val columns: StateFlow<Int> = repo.galleryColumns
 
     fun setColumns(n: Int) = repo.setGalleryColumns(n)
@@ -68,7 +69,10 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             // 用户确认（2026-10-10）：相册展示手机全部照片/视频，不只本应用拍摄
             val items = MediaSaver.queryAllMedia(getApplication())
             _state.update { s ->
-                s.copy(items = items, selected = s.selected.filter { u -> items.any { it.uri == u } }.toSet())
+                val selected = if (s.selected.isEmpty()) s.selected else {
+                    items.asSequence().map { it.uri }.filter { it in s.selected }.toSet()
+                }
+                s.copy(items = items, selected = selected, loading = false)
             }
         }
     }

@@ -1,13 +1,18 @@
 package com.engcamera.editor
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.engcamera.EngCameraApp
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.FieldType
+import com.engcamera.data.PlaceHistoryEntry
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.WatermarkState
+import com.engcamera.util.PlaceSearch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -386,32 +391,49 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
     /** 刷新定位：仅刷新定位数据源（自动值随流更新），不写入字段；提交由对话框"确定"负责 */
     fun refreshLocation() = container.locationSource.refreshNow()
 
-    // ---------- 位置搜索（v0.6.55，用户需求 2026-12-04） ----------
+    // ---------- 位置搜索 ----------
 
-    /** 搜索历史（最近选中地点，新在前，最多 20 条） */
-    val placeSearchHistory: StateFlow<List<String>> = repo.placeSearchHistory
+    val placeSearchHistory: StateFlow<List<PlaceHistoryEntry>> = repo.placeSearchHistory
 
-    /** 当前坐标（0,0 = 无定位）：搜索结果按距离排序用 */
-    fun currentCoords(): Pair<Double, Double> = container.locationSource.currentCoords()
+    val placeCoordinates = container.locationSource.coordinates
+    val placeAddress = container.locationSource.addressParts
 
-    /** 搜索地点（Photon api）：优先本地附近，按用户地址层级设置拼装展示文本 */
-    suspend fun searchPlace(query: String): List<com.engcamera.util.PlaceSearch.Result> =
-        com.engcamera.util.PlaceSearch.search(
+    /** 定位关闭或失去权限时，不用上次会话的缓存坐标搜索附近。 */
+    fun currentCoords(): Pair<Double, Double> {
+        if (locationServiceDisabled.value || locationPermissionDenied.value) return 0.0 to 0.0
+        val app = getApplication<Application>()
+        fun granted(permission: String) =
+            ContextCompat.checkSelfPermission(app, permission) == PackageManager.PERMISSION_GRANTED
+        return if (granted(Manifest.permission.ACCESS_FINE_LOCATION) ||
+            granted(Manifest.permission.ACCESS_COARSE_LOCATION)
+        ) {
+            placeCoordinates.value
+        } else {
+            0.0 to 0.0
+        }
+    }
+
+    suspend fun searchPlace(
+        query: String,
+        localOnly: Boolean,
+        onPartial: (List<PlaceSearch.Result>) -> Unit,
+    ): List<PlaceSearch.Result> =
+        PlaceSearch.search(
             query = query,
             near = currentCoords(),
-            style = repo.state.value.style,
+            context = getApplication<Application>(),
+            localOnly = localOnly,
+            onPartial = onPartial,
         )
 
-    /** 当前位置附近推荐（弹窗打开时的默认列表，v0.6.56） */
-    suspend fun nearbyPlaces(): List<com.engcamera.util.PlaceSearch.Result> =
-        com.engcamera.util.PlaceSearch.nearby(
-            near = currentCoords(),
-            style = repo.state.value.style,
-        )
+    suspend fun nearbyPlaces(): List<PlaceSearch.Result> =
+        PlaceSearch.nearby(near = currentCoords())
 
-    fun rememberPlaceSearch(text: String) = repo.rememberPlaceSearch(text)
+    fun rememberPlaceSearch(result: PlaceSearch.Result) = repo.rememberPlaceSearch(
+        PlaceHistoryEntry(result.text, result.parts.takeIf { it.hasStructured() || it.hasCoords() }),
+    )
 
-    fun removePlaceSearch(text: String) = repo.removePlaceSearch(text)
+    fun removePlaceSearch(entry: PlaceHistoryEntry) = repo.removePlaceSearch(entry)
 
     fun setEnabled(id: String, enabled: Boolean) = repo.update { s ->
         s.copy(fields = s.fields.map { if (it.id == id) it.copy(enabled = enabled) else it })
@@ -504,6 +526,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
                             } ?: "备注",
                             // value 完全不动：缓存的原文字在这里被恢复
                             imageFile = "",
+                            imagePosition = com.engcamera.data.ImagePositionMode.BLOCK,
+                            imageX = com.engcamera.watermark.ImageWatermark.DEFAULT_X,
+                            imageY = com.engcamera.watermark.ImageWatermark.DEFAULT_Y,
                         )
                     } else {
                         it
@@ -587,6 +612,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
     override val projects: StateFlow<com.engcamera.data.ProjectGroups> = repo.projects
 
     override fun selectProject(id: String) = repo.selectProject(id)
+
+    override fun reorderProjects(ids: List<String>) = repo.reorderProjects(ids)
 
     override fun createProject(name: String, nameEdited: Boolean) = repo.createProject(name, nameEdited)
 

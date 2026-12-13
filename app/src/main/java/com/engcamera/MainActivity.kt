@@ -16,6 +16,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -122,18 +123,18 @@ class MainActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 // 连点返回会把根目的地也弹掉导致 Activity finish（真机复现：编辑器双击保存=整屏黑，
                 // 且 finish 后看门狗随之消亡无法自愈）。双保险：400ms 防抖 + 根页面绝不弹。
-                var lastPopAt = 0L
+                val lastPopAt = remember(navController) { androidx.compose.runtime.mutableLongStateOf(0L) }
                 fun debouncedPop() {
                     val now = android.os.SystemClock.uptimeMillis()
-                    if (now - lastPopAt > 400 && navController.previousBackStackEntry != null) {
-                        lastPopAt = now
+                    if (now - lastPopAt.longValue > 400 && navController.previousBackStackEntry != null) {
+                        lastPopAt.longValue = now
                         navController.popBackStack()
                     }
                 }
                 // 页面过渡（v0.6.24）：默认无动画时，pop 后新旧目的地会共存若干帧——
                 // 旧页（编辑器）仍在组合中参与命中测试，用户在返回后立刻点屏幕会点到
                 // 已经"看不见"的编辑器 UI（实测：闪现一下编辑字段窗口）。
-                // 显式声明过渡，让旧页在退出动画期间快速透明且不再接收触摸。
+                // 过渡期间旧页仍可能收到触摸，打开目的地时另外核对当前返回栈。
                 //
                 // v0.6.55（用户需求 2026-12-04）：水印编辑器改为**从屏幕左缘滑入**
                 // （与主页右滑手势方向一致，不再是凭空闪现），退出时滑回左侧；
@@ -184,10 +185,16 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                 ) {
-                    composable(Routes.CAMERA) {
+                    composable(Routes.CAMERA) { cameraEntry ->
+                        // 过渡期间旧页面仍在组合中，快速连点只能打开一个目的地。
+                        fun open(route: String) {
+                            if (navController.currentBackStackEntry == cameraEntry) {
+                                navController.navigate(route) { launchSingleTop = true }
+                            }
+                        }
                         CameraScreen(
-                            onOpenGallery = { navController.navigate(Routes.GALLERY) },
-                            onOpenEditor = { navController.navigate(Routes.EDITOR) },
+                            onOpenGallery = { open(Routes.GALLERY) },
+                            onOpenEditor = { open(Routes.EDITOR) },
                         )
                     }
                     composable(Routes.GALLERY) {

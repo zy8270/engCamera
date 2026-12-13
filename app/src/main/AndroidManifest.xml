@@ -7,7 +7,13 @@
         android:required="true" />
 
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- 仅用于位置中文地址反查，失败自动降级为经纬度 -->
+    <queries>
+        <package android:name="com.example.catscandemo" />
+    </queries>
+    <!-- 此权限由调用方声明和持有。服务端另行校验实际请求 UID 及相机证书。 -->
+    <permission android:name="com.engcamera.permission.USE_CATSCAN" android:protectionLevel="signature" />
+    <uses-permission android:name="com.engcamera.permission.USE_CATSCAN" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -33,6 +39,15 @@
         android:theme="@style/Theme.EngCamera"
         android:largeHeap="true"
         tools:targetApi="36">
+        <provider
+            android:name=".plugin.QrApkProvider"
+            android:authorities="${applicationId}.qr-apk"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/qr_apk_paths" />
+        </provider>
         <activity
             android:name=".MainActivity"
             android:exported="true"

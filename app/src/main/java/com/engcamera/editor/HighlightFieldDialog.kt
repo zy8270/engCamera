@@ -1,7 +1,6 @@
 package com.engcamera.editor
 
 import android.graphics.Bitmap
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -28,7 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -47,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -57,6 +56,8 @@ import com.engcamera.data.DynamicValues
 import com.engcamera.data.WatermarkState
 import com.engcamera.data.WatermarkStyle
 import com.engcamera.i18n.I18n
+import com.engcamera.ui.Disclosure
+import com.engcamera.ui.disclosureArrow
 import com.engcamera.watermark.FieldHighlight
 import com.engcamera.watermark.WatermarkRenderer
 
@@ -88,13 +89,13 @@ internal fun HighlightFieldDialog(
     onDismiss: () -> Unit,
 ) {
     var advanced by remember { mutableStateOf(false) }
-    val presets = FieldHighlight.presets(style)
+    val presets = remember(style) { FieldHighlight.presets(style) }
     val currentPreset = preset.coerceIn(0, presets.lastIndex)
     val effectiveScale = if (scale > 0f) scale else presets[currentPreset].sizeScale
     val effectiveGlow = if (glow >= 0f) glow else 1f
     val maxScale = FieldHighlight.maxScale(style)
 
-    AlertDialog(
+    EditorDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
@@ -152,84 +153,90 @@ internal fun HighlightFieldDialog(
                         },
                     )
                 }
-                if (enabled) {
-                    HorizontalDivider()
-                    // ---------- 预设可视化 ----------
-                    Text(
-                        I18n.t("高亮预设"),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        presets.forEachIndexed { i, p ->
-                            HighlightPresetCard(
-                                style = style,
-                                index = i,
-                                name = I18n.t(p.name),
-                                selected = i == currentPreset,
-                                onClick = {
-                                    // 换预设 = 回到该预设的默认字号/发光/颜色
-                                    onChange(true, i, -1f, -1f, 0L, true)
-                                },
+                Disclosure(enabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HorizontalDivider()
+                        // ---------- 预设可视化 ----------
+                        Text(
+                            I18n.t("高亮预设"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            presets.forEachIndexed { i, p ->
+                                HighlightPresetCard(
+                                    style = style,
+                                    index = i,
+                                    name = I18n.t(p.name),
+                                    selected = i == currentPreset,
+                                    onClick = {
+                                        // 换预设 = 回到该预设的默认字号/发光/颜色
+                                        onChange(true, i, -1f, -1f, 0L, true)
+                                    },
+                                )
+                            }
+                        }
+                        // ---------- 字体选项 ----------
+                        Text(
+                            I18n.t("字体选项"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        HighlightSliderRow(
+                            label = I18n.t("字号"),
+                            value = effectiveScale,
+                            range = 1f..maxScale,
+                            onChange = { onChange(enabled, currentPreset, it, glow, color, false) },
+                            onFinished = { v -> onChange(enabled, currentPreset, v, glow, color, true) },
+                        )
+                        HighlightSliderRow(
+                            label = I18n.t("发光强度"),
+                            value = effectiveGlow,
+                            range = 0f..2f,
+                            onChange = { onChange(enabled, currentPreset, scale, it, color, false) },
+                            onFinished = { v -> onChange(enabled, currentPreset, scale, v, color, true) },
+                        )
+                        // ---------- 折叠：高级 ----------
+                        TextButton(
+                            onClick = { advanced = !advanced },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                        ) {
+                            Text(
+                                I18n.t("高级选项 ▼").removeSuffix(" ▼"),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            Text(
+                                "▼", modifier = Modifier.padding(start = 4.dp).disclosureArrow(advanced),
+                                style = MaterialTheme.typography.labelMedium,
                             )
                         }
-                    }
-                    // ---------- 字体选项 ----------
-                    Text(
-                        I18n.t("字体选项"),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    HighlightSliderRow(
-                        label = I18n.t("字号"),
-                        value = effectiveScale,
-                        range = 1f..maxScale,
-                        onChange = { onChange(enabled, currentPreset, it, glow, color, false) },
-                        onFinished = { v -> onChange(enabled, currentPreset, v, glow, color, true) },
-                    )
-                    HighlightSliderRow(
-                        label = I18n.t("发光强度"),
-                        value = effectiveGlow,
-                        range = 0f..2f,
-                        onChange = { onChange(enabled, currentPreset, scale, it, color, false) },
-                        onFinished = { v -> onChange(enabled, currentPreset, scale, v, color, true) },
-                    )
-                    // ---------- 折叠：高级 ----------
-                    TextButton(
-                        onClick = { advanced = !advanced },
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                    ) {
-                        Text(
-                            if (advanced) I18n.t("高级选项 ▲") else I18n.t("高级选项 ▼"),
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                    AnimatedVisibility(visible = advanced) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                I18n.t("发光颜色"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            HighlightColorRow(
-                                selected = color,
-                                onSelect = {
-                                    onChange(enabled, currentPreset, scale, glow, it, true)
-                                },
-                            )
-                            TextButton(
-                                onClick = { onChange(enabled, currentPreset, -1f, -1f, 0L, true) },
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                            ) {
+                        Disclosure(advanced) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    I18n.t("恢复预设默认"),
-                                    style = MaterialTheme.typography.labelMedium,
+                                    I18n.t("发光颜色"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                HighlightColorRow(
+                                    selected = color,
+                                    onSelect = {
+                                        onChange(enabled, currentPreset, scale, glow, it, true)
+                                    },
+                                )
+                                TextButton(
+                                    onClick = { onChange(enabled, currentPreset, -1f, -1f, 0L, true) },
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                ) {
+                                    Text(
+                                        I18n.t("恢复预设默认"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
                             }
                         }
                     }
@@ -463,27 +470,15 @@ private fun HighlightLivePreview(
                 },
             )
         }
-        val block = remember(previewState, renderW, dynamic) {
-            runCatching { WatermarkRenderer.render(previewState, renderW, dynamic) }.getOrNull()
-        }
-        if (block != null && block.width > 1) {
-            // 液态玻璃：render 只出文字块，补一张占位玻璃卡示意卡片范围（同模板选择器）
-            if (previewState.style.layout == "LIQUID_GLASS") {
-                val card = remember(previewState, renderW, block.width, block.height) {
-                    runCatching {
-                        WatermarkRenderer.renderGlassCard(
-                            previewState, renderW, block.width, block.height, null, placeholder = true,
-                        )
-                    }.getOrNull()
-                }
-                card?.let {
-                    Image(
-                        bitmap = it.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize().padding(8.dp),
-                    )
-                }
+        val block = rememberEditorPreview(previewState, renderW, dynamic)
+        if (block != null) {
+            block.glass?.let {
+                Image(
+                    bitmap = it.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                )
             }
             Image(
                 bitmap = block.bitmap.asImageBitmap(),
@@ -508,8 +503,8 @@ private fun HighlightLivePreview(
             Box(
                 Modifier
                     .size(6.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFFF4D4F).copy(alpha = dotAlpha)),
+                    .graphicsLayer { alpha = dotAlpha }
+                    .background(Color(0xFFFF4D4F), CircleShape),
             )
             Text(
                 I18n.t("实时预览"),

@@ -53,6 +53,13 @@ object WatermarkImageStore {
         return bmp
     }
 
+    /** 工程组缩略图只读小图，不把所有工程的原图塞进拍摄缓存。调用方负责回收。 */
+    internal fun thumbnail(fileName: String, maxSide: Int): Bitmap? {
+        val ctx = appContext ?: return null
+        if (!fileName.startsWith(PREFIX) || File(fileName).name != fileName) return null
+        return runCatching { decode(fileOf(ctx, fileName), maxSide.coerceIn(1, 512)) }.getOrNull()
+    }
+
     /** 图片的宽高比（宽/高，已按 EXIF 转正）；取不到返回 null（调用方按 1:1 兜底） */
     fun aspectOf(fileName: String): Float? {
         val b = current(fileName) ?: return null
@@ -117,14 +124,15 @@ object WatermarkImageStore {
     private fun fileOf(context: Context, name: String): File =
         File(File(context.filesDir, DIR), name)
 
-    private fun decode(f: File): Bitmap? {
+    private fun decode(f: File, thumbnailLimit: Int? = null): Bitmap? {
         if (!f.exists()) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(f.absolutePath, bounds)
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= MAX_SIDE || bounds.outHeight / (sample * 2) >= MAX_SIDE) {
-            sample *= 2
-        }
+        val edge = maxOf(bounds.outWidth, bounds.outHeight)
+        // 取景器与成片保留原有的精度。缩略图则优先限制解码后的长边上限。
+        val limit = thumbnailLimit ?: (MAX_SIDE * 2 - 1)
+        while (edge / sample > limit) sample *= 2
         return BitmapFactory.decodeFile(
             f.absolutePath,
             BitmapFactory.Options().apply { inSampleSize = sample },

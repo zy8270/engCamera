@@ -1,8 +1,14 @@
 package com.engcamera.camera
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +83,7 @@ import com.engcamera.data.CollageItem
 import com.engcamera.data.CollageSettings
 import com.engcamera.data.CollageTemplate
 import com.engcamera.i18n.I18n
+import com.engcamera.ui.Disclosure
 
 /**
  * 拼图模板设置弹窗（v0.6.19，用户需求 2026-11-09）。
@@ -153,27 +160,42 @@ fun CollageSettingsDialog(
                     }
                 }
 
-                // ---- 大标题（有页眉的模板都可改）----
-                if (tpl.hasHeader) {
-                    Text(I18n.t("大标题"), fontWeight = FontWeight.Medium)
-                    OutlinedTextField(
-                        value = settings.titleOf(tpl),
-                        onValueChange = { v ->
-                            onChange(settings.copy(titles = settings.titles + (tpl.id to v)))
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-
-                // ---- 字段列表 ----
-                Text(I18n.t("显示字段"), fontWeight = FontWeight.Medium)
-                CollageSettings.fieldsOf(tpl).forEach { def ->
-                    CollageFieldRow(
-                        def = def,
-                        settings = settings,
-                        onChange = onChange,
-                    )
+                // 按模板切换表单，旧标题和输入内容随旧模板淡出，切换字段开关时只展开对应输入框。
+                AnimatedContent(
+                    targetState = tpl,
+                    transitionSpec = {
+                        ContentTransform(
+                            targetContentEnter = fadeIn(tween(140, delayMillis = 60)),
+                            initialContentExit = fadeOut(tween(100)),
+                            sizeTransform = SizeTransform { _, _ -> tween(200) },
+                        )
+                    },
+                    label = "collageTemplate",
+                ) { template ->
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        if (template.hasHeader) {
+                            Text(I18n.t("大标题"), fontWeight = FontWeight.Medium)
+                            OutlinedTextField(
+                                value = settings.titleOf(template),
+                                onValueChange = { v ->
+                                    onChange(settings.copy(titles = settings.titles + (template.id to v)))
+                                },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Text(I18n.t("显示字段"), fontWeight = FontWeight.Medium)
+                        CollageSettings.fieldsOf(template).forEach { def ->
+                            CollageFieldRow(
+                                def = def,
+                                settings = settings,
+                                onChange = onChange,
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -371,9 +393,10 @@ private fun CollageFieldRow(
                 }
             }
         }
-        if (enabled && !def.auto) {
+        Disclosure(enabled && !def.auto) {
             OutlinedTextField(
                 value = settings.valueOf(def),
+                enabled = enabled,
                 onValueChange = { v ->
                     onChange(settings.copy(fieldValues = settings.fieldValues + (def.key to v)))
                 },
@@ -509,21 +532,23 @@ fun CollagePreviewOverlay(
                     val scrollState = rememberScrollState()
                     // 是否还有可滚动余量（渐变阴影据此显示/隐藏）
                     val canScrollUp by remember {
-                        androidx.compose.runtime.derivedStateOf { scrollState.value > 0 }
+                        derivedStateOf { scrollState.value > 0 }
                     }
                     val canScrollDown by remember {
-                        androidx.compose.runtime.derivedStateOf {
+                        derivedStateOf {
                             scrollState.value < scrollState.maxValue
                         }
                     }
-                    // 拖动中的目标下标：其它格据此播放"躲避"位移
+                    // 手指位移由拖动格的 offset 读取，只有跨格时才重组网格并更新其余图片的让位动画。
                     val fromIdx = items.indexOfFirst { it.id == draggingId }
-                    val targetIdx = if (fromIdx >= 0) {
-                        val dCol = (dragOffset.x / (cwPx + gapPx)).toInt()
-                        val dRow = (dragOffset.y / (chPx + gapPx)).toInt()
-                        (fromIdx + dRow * cols + dCol).coerceIn(0, items.size - 1)
-                    } else {
-                        -1
+                    val count = items.size
+                    val targetIdx by remember(fromIdx, count, cols, cwPx, chPx, gapPx) {
+                        derivedStateOf {
+                            if (fromIdx < 0) return@derivedStateOf -1
+                            val dCol = (dragOffset.x / (cwPx + gapPx)).toInt()
+                            val dRow = (dragOffset.y / (chPx + gapPx)).toInt()
+                            (fromIdx + dRow * cols + dCol).coerceIn(0, count - 1)
+                        }
                     }
                     Column(
                         Modifier
@@ -575,11 +600,11 @@ fun CollagePreviewOverlay(
                                         } else {
                                             androidx.compose.ui.unit.IntOffset.Zero
                                         }
-                                        val animatedShift by androidx.compose.animation.core.animateIntOffsetAsState(
+                                        val animatedShift by animateIntOffsetAsState(
                                             targetValue = shift,
-                                            animationSpec = androidx.compose.animation.core.spring(
-                                                dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-                                                stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                stiffness = Spring.StiffnessMediumLow,
                                             ),
                                             label = "collageShift",
                                         )

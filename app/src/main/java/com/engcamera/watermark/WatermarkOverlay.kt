@@ -248,10 +248,7 @@ fun WatermarkOverlay(
             val anyEnabled = state.fields.any {
                 it.enabled && (it.type != com.engcamera.data.FieldType.IMAGE || it.imageFile.isNotBlank())
             }
-            // ---------- 水印块落位（**图片的母体**） ----------
-            // 与下面绘制分支同源：位置、尺寸、旋转角一次算清。
-            // 图片水印以它为母体：偏移量存在块坐标系里，按块旋转角在物理像素空间旋转，
-            // 所以横过来/倒过来图片与块的相对位置逐像素不变（用户 2026-12-08 定版要求）。
+            // 块相对图片需要文字几何。九宫格图片只使用画幅、旋转与重力方向。
             var blockDw = block?.contentW ?: 0
             var blockDh = block?.contentH ?: 0
             if (isWeb && block != null && block.width > 1 && scaleBasis > 0) {
@@ -282,8 +279,11 @@ fun WatermarkOverlay(
                     width = blockDw.toFloat(),
                     height = blockDh.toFloat(),
                     rotationDeg = rotationDeg,
+                    gravityRollDeg = gravityRollDeg,
                 )
             }
+            // 文字全关或 Web 模板渲染中仍需要把屏幕方向传给独立图片。
+            val imageFrame = imageBlock ?: ImageWatermark.BlockBox(0f, 0f, 0f, 0f, rotationDeg, gravityRollDeg)
             // 拖动主水印期间 / 松手后的图片**冻结绝对几何**（用户 2026-12-08：「主水印拖动时单独动」）。
             // 非空时图片层直接按这里的画布绝对几何渲染，完全不看块与字段偏移 →
             // 手指怎么拖，图片在屏幕上纹丝不动。
@@ -332,7 +332,8 @@ fun WatermarkOverlay(
             // 图片字段列表。手势协程的 key 只有 rotationDeg，闭包会捕获**创建那一刻**的值，
             // 所以必须走 rememberUpdatedState，拖动开始时读到的才是当前字段
             val imageFieldsNow by androidx.compose.runtime.rememberUpdatedState(
-                ImageWatermark.imageFields(state),
+                // 只有块相对的图片才需要在主水印拖动期间冻结与重新挂接。
+                ImageWatermark.imageFields(state).filter { it.second.imagePosition == com.engcamera.data.ImagePositionMode.BLOCK },
             )
             // 同上：手势闭包里要用的基准也必须取最新值
             val sizeBasisNow by androidx.compose.runtime.rememberUpdatedState(scaleBasis.toFloat())
@@ -353,7 +354,7 @@ fun WatermarkOverlay(
                         heightPx = heightPx,
                         above = false,
                         interaction = imageInteraction,
-                        block = imageBlock,
+                        block = imageFrame,
                         // 图片尺寸基准 = scaleBasis（与文字块渲染同一个基准）：
                         // imageSize 的历史语义就是「占画布宽的比例」，改基准会让老数据尺寸跳变。
                         // 两框只要 scaleBasis 相同，图片尺寸与纵向位置就完全一致。
@@ -708,7 +709,7 @@ fun WatermarkOverlay(
                         heightPx = heightPx,
                         above = true,
                         interaction = imageInteraction,
-                        block = imageBlock,
+                        block = imageFrame,
                         sizeBasis = scaleBasis.toFloat(),
                         frozen = frozenAbs,
                     )
@@ -735,7 +736,7 @@ fun WatermarkOverlay(
                         heightPx = heightPx,
                         interaction = imageInteraction,
                         layerCoords = { chromeCoords },
-                        block = imageBlock,
+                        block = imageFrame,
                         sizeBasis = scaleBasis.toFloat(),
                     )
                 }

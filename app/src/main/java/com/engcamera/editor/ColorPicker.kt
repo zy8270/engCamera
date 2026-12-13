@@ -17,9 +17,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -39,9 +40,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import com.engcamera.i18n.I18n
@@ -58,7 +57,9 @@ fun ColorPickerDialog(
     onConfirm: (Long) -> Unit,
 ) {
     // HSV + Alpha 状态（hue 0..360，sat/val/alpha 0..1）
-    val initHsv = FloatArray(3).also { android.graphics.Color.colorToHSV(initial.toInt(), it) }
+    val initHsv = remember(initial) {
+        FloatArray(3).also { android.graphics.Color.colorToHSV(initial.toInt(), it) }
+    }
     var hue by remember { mutableFloatStateOf(initHsv[0]) }
     var sat by remember { mutableFloatStateOf(initHsv[1]) }
     var value by remember { mutableFloatStateOf(initHsv[2]) }
@@ -71,11 +72,14 @@ fun ColorPickerDialog(
         hexText = formatHex(argb.toLong() and 0xFFFFFFFFL)
     }
 
-    AlertDialog(
+    EditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 // 半透明预览：棋盘格上叠当前色
                 Box(
                     Modifier
@@ -138,17 +142,17 @@ fun ColorPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                onConfirm(currentColor().toArgb().toLong() and 0xFFFFFFFFL)
-            }) { Text(I18n.t("确定")) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(I18n.t("取消")) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onDismiss) { Text(I18n.t("取消")) }
+                TextButton(onClick = {
+                    onConfirm(currentColor().toArgb().toLong() and 0xFFFFFFFFL)
+                }) { Text(I18n.t("确定")) }
+            }
         },
     )
 }
 
-private fun formatHex(c: Long): String = "#%08X".format(c)
+private fun formatHex(c: Long): String = "#" + (c and 0xFFFFFFFFL).toString(16).padStart(8, '0').uppercase()
 
 private fun parseHex(s: String): Long? {
     val v = s.trim().removePrefix("#")
@@ -187,13 +191,11 @@ private fun SvWindow(
     value: Float,
     onChange: (s: Float, v: Float) -> Unit,
 ) {
-    var size by remember { mutableStateOf(IntSize.Zero) }
     Box(
         Modifier
             .fillMaxWidth()
             .height(140.dp)
             .clip(RoundedCornerShape(10.dp))
-            .onSizeChanged { size = it }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -218,9 +220,9 @@ private fun SvWindow(
             drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
         }
         // 光标：白圈+黑描边
-        val cx = size.width * sat
-        val cy = size.height * (1f - value)
         Canvas(Modifier.fillMaxSize()) {
+            val cx = size.width * sat
+            val cy = size.height * (1f - value)
             drawCircle(Color.White, radius = 7.dp.toPx(), center = Offset(cx, cy))
             drawCircle(Color.Black, radius = 7.dp.toPx(), center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()))
         }
@@ -230,13 +232,11 @@ private fun SvWindow(
 /** 色相条：全谱渐变，光标为竖线 */
 @Composable
 private fun HueBar(hue: Float, onChange: (Float) -> Unit) {
-    var size by remember { mutableStateOf(IntSize.Zero) }
     Box(
         Modifier
             .fillMaxWidth()
             .height(24.dp)
             .clip(RoundedCornerShape(6.dp))
-            .onSizeChanged { size = it }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -292,13 +292,11 @@ private fun AlphaBar(
     alpha: Float,
     onChange: (Float) -> Unit,
 ) {
-    var size by remember { mutableStateOf(IntSize.Zero) }
     Box(
         Modifier
             .fillMaxWidth()
             .height(24.dp)
             .clip(RoundedCornerShape(6.dp))
-            .onSizeChanged { size = it }
             .pointerInput(hue, sat, value) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)

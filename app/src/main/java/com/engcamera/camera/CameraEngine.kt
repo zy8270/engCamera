@@ -38,6 +38,7 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
+import com.engcamera.data.FrameRatio
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -102,18 +103,34 @@ class CameraEngine(
         videoCapture?.targetRotation = rotation
     }
 
-    /** 画质选项：label=实际分辨率，spec=录制规格简称（0.6.0 弃用"高清/超清"模糊描述） */
-    data class VideoQuality(val label: String, val spec: String, val quality: Int)
+    /** 变更后由 ViewModel 触发重绑，菜单显示值和 ViewPort 共用同一份比例。 */
+    var frameRatio: FrameRatio = FrameRatio.STANDARD
 
-    /** 当前选中的录像画质（CameraX Quality 常量） */
-    @Volatile
-    var videoQuality: VideoQuality = VideoQuality("1280×720", "720p", 1) // 1=HD
-        set(value) {
-            field = value
+    data class VideoQuality(
+        val label: String,
+        val spec: String,
+        val quality: Int,
+        private val streamWidth: Int,
+        private val streamHeight: Int,
+    ) {
+        // 切比例后显示尺寸会变，持久化时用稳定档位。兼容此前保存的 4:3 裁后尺寸和兜底原尺寸。
+        val preferenceKey: String get() = "video:$quality"
+
+        fun matchesPreference(saved: String): Boolean {
+            if (saved == preferenceKey || saved == "${streamWidth}×${streamHeight}") return true
+            val w = minOf(streamWidth, (streamHeight * (4f / 3f)).roundToInt())
+            val h = minOf(streamHeight, (streamWidth / (4f / 3f)).roundToInt())
+            return saved == "${w}×${h}"
         }
+    }
 
-    /** 照片画质选项：label=实际成片尺寸（传感器系 4:3），spec=像素量级；width/height 供分辨率策略 */
-    data class PhotoQuality(val label: String, val spec: String, val width: Int, val height: Int)
+    @Volatile
+    var videoQuality = VideoQuality("960×720", "720p", 1, 1280, 720) // 1=HD
+
+    /** label 显示裁后尺寸，width/height 保留传感器档位供分辨率策略与旧设置使用。 */
+    data class PhotoQuality(val label: String, val spec: String, val width: Int, val height: Int) {
+        val preferenceKey: String get() = "${width}×${height}"
+    }
 
     /** 当前选中的照片画质；null = 不限制（引擎挑 4:3 最大） */
     @Volatile
@@ -150,49 +167,36 @@ class CameraEngine(
                 ?: profileSpec(legacyId, tier.profileQuality)?.first
                 ?: Size(tier.fallbackW, tier.fallbackH)
             val fps = profileSpec(legacyId, tier.profileQuality)?.second
-            // ViewPort 把所有流裁到预览比例（3:4 竖屏 = 传感器系 4:3），菜单必须标裁后成片尺寸
-            // （真机实测：SD 档 720×480 录出 640×480，即裁切所致）
-            val out = cropToViewport(stream)
-            list += VideoQuality(
-                label = "${out.width}×${out.height}",
-                spec = tier.specName + (fps?.let { " · ${it}fps" } ?: ""),
-                quality = tier.id,
-            )
+            list += videoOption(tier, stream, fps)
         }
-        return list.ifEmpty { defaultQualities() }
+        return list.ifEmpty {
+            qualityTiers.map { videoOption(it, Size(it.fallbackW, it.fallbackH), null) }
+        }
+    }
+
+    private fun videoOption(tier: QualityTier, stream: Size, fps: Int?): VideoQuality {
+        // 当前档以 CameraX 实际裁切为准（编码器可能额外要求 8/16 像素对齐）。
+        val crop = if (tier.id == videoQuality.quality) videoCapture?.resolutionInfo?.cropRect else null
+        val (width, height) = crop?.let { it.width() to it.height() }
+            ?: frameRatio.croppedSize(stream.width, stream.height)
+        return VideoQuality(
+            label = "${width}×${height}",
+            spec = tier.specName + (fps?.let { " · ${it}fps" } ?: ""),
+            quality = tier.id,
+            streamWidth = stream.width,
+            streamHeight = stream.height,
+        )
     }
 
     /** CamcorderProfile 设备申报规格 → (尺寸, 帧率)；不可得返回 null */
     private fun profileSpec(legacyId: Int, quality: Int): Pair<Size, Int>? {
         if (!CamcorderProfile.hasProfile(legacyId, quality)) return null
         val p = runCatching { CamcorderProfile.get(legacyId, quality) }.getOrNull() ?: return null
+        if (p.videoFrameWidth < 2 || p.videoFrameHeight < 2) return null
         return Size(p.videoFrameWidth, p.videoFrameHeight) to p.videoFrameRate
     }
 
-    /** 裁到传感器系 4:3（预览恒 3:4 竖屏）内的成片尺寸；宽高各取裁后偶数值 */
-    private fun cropToViewport(size: Size): Size {
-        val target = 4f / 3f
-        val w = size.width
-        val h = size.height
-        return if (w.toFloat() / h > target) {
-            Size((h * target).roundToInt().coerceAtMost(w), h)
-        } else {
-            Size(w, (w / target).roundToInt().coerceAtMost(h))
-        }
-    }
-
-    private fun defaultQualities(): List<VideoQuality> = listOf(
-        VideoQuality("3840×2160", "2160p", 4),
-        VideoQuality("1920×1080", "1080p", 3),
-        VideoQuality("1280×720", "720p", 1),
-        VideoQuality("720×480", "480p", 2),
-    )
-
-    /**
-     * 可选照片画质：按当前镜头真实能力生成——JPEG 输出尺寸里取 4:3 系（拍照固定 4:3，
-     * 旋转后即预览 3:4），按像素降序取代表档：相邻两档短边比 ≥1.4（约 2 倍像素），
-     * 至多 4 档；短边 <480 的玩具尺寸不收。
-     */
+    /** 从 4:3 JPEG 源中挑最多四档，按所选比例估算裁后尺寸，不改变硬件选档。 */
     fun getSupportedPhotoQualities(): List<PhotoQuality> {
         val info = selectedLensCameraInfo() ?: return emptyList()
         val sizes = runCatching {
@@ -209,16 +213,22 @@ class CameraEngine(
             if (picked.isEmpty() || s.height < picked.last().height * 0.7f) picked += s
             if (picked.size >= 4) break
         }
-        val list = picked.map { s ->
-            val mp = s.width.toLong() * s.height / 1_000_000.0
+        val current = imageCapture?.resolutionInfo
+        return picked.map { s ->
+            // 多个用例共用传感器时，可用视野还可能受录像流限制。无 ViewPort 的
+            // 回退路径可能上报竖屏目标裁切框，此时用横向传感器尺寸重新估算。
+            val crop = current?.takeIf { it.resolution == s }?.cropRect
+                ?.takeIf { it.width() >= it.height() }
+            val (width, height) = crop?.let { it.width() to it.height() }
+                ?: frameRatio.croppedSize(s.width, s.height)
+            val mp = width.toLong() * height / 1_000_000.0
             PhotoQuality(
-                label = "${s.width}×${s.height}",
-                spec = "约 %.1fMP · 4:3".format(mp),
+                label = "${width}×${height}",
+                spec = "约 %.1fMP · ${frameRatio.landscapeLabel}".format(mp),
                 width = s.width,
                 height = s.height,
             )
         }
-        return list
     }
 
     /** 画质档位定义：内部 id ↔ CameraX Quality ↔ CamcorderProfile 常量 + 流高度（编码器选档基准）+ 兜底尺寸 */
@@ -348,11 +358,11 @@ class CameraEngine(
     /** 绑定成功后挂 zoomState 监听（换镜头/重绑时切换到新相机实例，旧监听移除） */
     private fun observeZoom() {
         val info = camera?.cameraInfo ?: return
+        // 切换比例时可能复用同一个 CameraInfo，但新会话的变焦仍可能重置为 1×。
+        openZoomRestoreWindow()
         if (info == zoomObservedInfo) return
         zoomObservedInfo?.let { old -> zoomObserver?.let { old.zoomState.removeObserver(it) } }
         _zoomReady.value = false
-        // 新会话：开一个校正窗口（切镜头/换画质/导航返回都会走到这里）
-        openZoomRestoreWindow()
         val obs = Observer { zs: ZoomState ->
             _zoomRatio.value = zs.zoomRatio
             _zoomMin.value = zs.minZoomRatio
@@ -458,17 +468,20 @@ class CameraEngine(
 
     /**
      * 绑定用例：预览+拍照+录像+扫码常绑，切换模式不重绑。
-     * 挂 ViewPort（预览控件实际宽高 + FILL_CENTER）统一裁剪所有流的比例，
+     * 用明确的取景比例创建 ViewPort，统一居中裁剪所有流，
      * 保证录像/拍照与预览所见比例一致。
-     * 绑定参数（前后摄/焦段/画质/预览尺寸）未变时跳过（防止快速重绑导致预览白屏）。
+     * 绑定参数（前后摄/焦段/画质/比例/显示方向）未变时跳过（防止快速重绑导致预览白屏）。
      * 全量绑失败逐级回退：去扫码 → 去录像 → 去 ViewPort，保证相机始终可用。
      */
     @SuppressLint("RestrictedApi")
     fun bind(previewView: PreviewView, analyzer: ImageAnalysis.Analyzer?, force: Boolean = false) {
         val p = provider ?: return
-        val vw = previewView.width
-        val vh = previewView.height
-        val bindKey = "$frontCamera|$selectedLensId|${videoQuality.label}|${photoQuality?.label}|$vw|$vh"
+        val ratio = frameRatio
+        // Activity 锁竖屏，ViewPort 的比例属于显示坐标系。不能跟随重力旋转，也不依赖
+        // PreviewView 的测量时机，否则切换比例的首帧可能仍按上次布局（或零尺寸）绑定。
+        val displayRotation = previewView.display?.rotation ?: android.view.Surface.ROTATION_0
+        val viewportRatio = Rational(ratio.portraitWidth, ratio.portraitHeight)
+        val bindKey = "$frontCamera|$selectedLensId|${videoQuality.quality}|${photoQuality?.preferenceKey}|$ratio|$displayRotation|${analyzer != null}"
         if (!force && bindKey == lastBindKey && camera != null) return
         lastBindKey = bindKey
         meteringFactory = previewView.meteringPointFactory
@@ -517,44 +530,45 @@ class CameraEngine(
                 .also { it.setAnalyzer(exec, a) }
         }
 
-        // ViewPort 的旋转参数是**显示系**旋转（决定宽高比以哪个坐标系表达），不是成片旋转。
-        // 本页 Activity 锁竖屏、预览框恒 3:4，所以必须传显示旋转（恒 ROTATION_0）：
-        // CameraX 据此把 3:4 反算成传感器系 4:3 → 裁切矩形恒等于整块传感器。
-        // 曾经误传跟随重力的 targetRotation：横持时重绑会算出 3:4 的传感器裁切（只占 56% 宽度），
-        // 取景框表现为「1.0× 却被放大」，且横屏拍完转竖屏后该裁切矩形不会重算
-        // （CameraX 的 ImageCapture.setTargetRotation 不更新会话，源码 TODO b/122846516），
-        // 于是竖屏拍出横向 4:3 的成片——用户实测复现 2026-11-12。
-        val displayRotation = previewView.display?.rotation ?: android.view.Surface.ROTATION_0
+        // 只有机型不支持 ViewPort 时才会用到这个独立照片裁切。CameraX 后续会在
+        // targetRotation 变化时自动对调宽高，快门、连拍、原片都走同一处裁切。
+        capture.setCropAspectRatio(
+            if (targetRotation % 2 == displayRotation % 2) viewportRatio
+            else Rational(ratio.portraitHeight, ratio.portraitWidth),
+        )
 
         fun attempt(withVideo: Boolean, withAnalysis: Boolean, withViewport: Boolean): Camera? =
-            try {
+            if (withAnalysis && analysis == null) null else try {
                 p.unbindAll()
                 val group = androidx.camera.core.UseCaseGroup.Builder()
                     .addUseCase(preview)
                     .addUseCase(capture)
                 if (withVideo) group.addUseCase(video)
                 if (withAnalysis) analysis?.let(group::addUseCase)
-                if (withViewport && vw > 0 && vh > 0) {
+                if (withViewport) {
                     group.setViewPort(
-                        ViewPort.Builder(Rational(vw, vh), displayRotation)
+                        ViewPort.Builder(viewportRatio, displayRotation)
                             .setScaleType(ViewPort.FILL_CENTER)
                             .build(),
                     )
                 }
-                p.bindToLifecycle(lifecycleOwner, selector(), group.build())
+                p.bindToLifecycle(lifecycleOwner, selector(), group.build()).also {
+                    imageCapture = capture
+                    videoCapture = video.takeIf { withVideo }
+                }
             } catch (t: Throwable) {
                 Log.w(TAG, "bind failed (video=$withVideo, analysis=$withAnalysis, viewport=$withViewport)", t)
                 null
             }
 
-        imageCapture = capture
-        videoCapture = video
+        imageCapture = null
+        videoCapture = null
         camera = attempt(withVideo = true, withAnalysis = true, withViewport = true)
             ?: attempt(withVideo = true, withAnalysis = false, withViewport = true)
             ?: attempt(withVideo = false, withAnalysis = true, withViewport = true)
+            ?: attempt(withVideo = false, withAnalysis = false, withViewport = true)
             ?: attempt(withVideo = false, withAnalysis = true, withViewport = false)
-                .also { if (it != null) videoCapture = null }
-        if (camera == null) videoCapture = null
+            ?: attempt(withVideo = false, withAnalysis = false, withViewport = false)
         // 必须放在回退链之外：observeZoom 返回 Unit（非 null），插在 elvis 链里会让
         // 后面所有回退分支变成死代码（首绑失败直接没有相机）
         observeZoom()
