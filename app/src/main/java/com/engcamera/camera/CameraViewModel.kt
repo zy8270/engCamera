@@ -104,7 +104,7 @@ data class CameraUiState(
     val annotateProgress: Float = 0f,
     // ---------- 拍照后确认（v193，用户拍板 2026-10-16） ----------
     /** 确认预览态：照片拍完先进预览框（绿描边+标注工具），手动点保存才落盘 */
-    val confirming: Boolean = false,
+    val confirmation: PhotoConfirmation? = null,
     val confirmBitmap: Bitmap? = null,
     val annotations: List<PhotoAnnotation> = emptyList(),
     /** 0=箭头 1=矩形 2=笔刷 3=文字 */
@@ -114,16 +114,6 @@ data class CameraUiState(
     val textItems: List<TextItem> = emptyList(),
     /** 当前选中的文字元素（点按/拖动即选中；改颜色立即作用其上，v200） */
     val selectedTextId: Long? = null,
-    /** 确认态冻结的水印状态与时间（按下快门定格，预览与保存共用；水印位置不再变） */
-    val confirmWatermark: WatermarkState? = null,
-    val confirmDynamic: DynamicValues? = null,
-    /** 快门时刻的重力角（确认态水印锚点锁定用，转动手机不再变） */
-    val confirmRoll: Int = 0,
-    /** 快门时刻的屏幕系→成片系换算角（确认态水印块旋转补偿=与烧录同构，v210） */
-    val confirmFrameRotation: Int = 0,
-    /** 确认标注期间进过水印编辑器（v0.6.15 用户需求 2026-11-03）：返回后预览与
-     *  保存经 mergeEditedWatermark 合并编辑结果（内容/样式/模板跟仓库走） */
-    val confirmEditWatermark: Boolean = false,
     // ---------- 拼图模式（v0.6.19，用户需求 2026-11-09） ----------
     /** 拼图模式开启（入口进入；退出清空连拍缓存） */
     val collageMode: Boolean = false,
@@ -140,6 +130,8 @@ data class CameraUiState(
     /** 合成进度 0f..1f（进度弹窗的圆环与百分比） */
     val collageProgressFraction: Float = 0f,
 ) {
+    val confirming: Boolean get() = confirmation != null
+
     val canChangeFrameRatio: Boolean
         get() = !recording && !capturing && !confirming && !annotating &&
             !collageCapturing && !collageSaving && !collagePreviewOpen
@@ -327,9 +319,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
 
     private var activeRecording: Recording? = null
 
-    /** 确认态持有的临时照片文件与其成片换算角（保存/丢弃时消费） */
+    /** 确认态持有的临时照片文件（保存/丢弃时消费） */
     private var confirmTempFile: File? = null
-    private var confirmFrameRotation: Int = 0
     private var textIdGen = 0L
     private var pendingVideoFile: File? = null
     private var timerJob: Job? = null
@@ -1361,34 +1352,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         }
     }
 
-    /** 拍照确认页长按拖水印（v232）：改的是快门瞬间冻结的 confirmWatermark——
-     *  保存正是用它烧录，返回拍摄/下一张后全局锚点不受影响（不动仓库状态）。
-     *  增量为照片盒归一化；确认页照片正立（图片系=重力系），直落锚 */
+    /** 拖动从当前显示的工程位置开始，只修改这张照片，下一张仍用工程原有位置。 */
     fun onDragConfirmWatermark(dx: Float, dy: Float) {
         _ui.update { st ->
-            val cur = st.confirmWatermark ?: return@update st
-            st.copy(
-                confirmWatermark = cur.copy(
-                    anchorX = (cur.anchorX + dx).coerceIn(0f, 1f),
-                    anchorY = (cur.anchorY + dy).coerceIn(0f, 1f),
-                ),
-            )
+            val photo = st.confirmation ?: return@update st
+            st.copy(confirmation = photo.drag(projects.value, dx, dy))
         }
     }
-
-    /**
-     * 确认标注期间进过编辑器后，把冻结快照与编辑后的仓库状态合并（v0.6.15）：
-     * 字段内容/开关/样式/模板全部跟编辑后的仓库走（用户要能在标注时改内容与时间），
-     * 只有锚点与旋转保持快门定格（标注期间在照片上拖过的位置不能被 9 宫格覆盖）；
-     * 冻结的 confirmDynamic 不动——留空的 时间/位置/天气 仍用快门时刻的值，不跟着
-     * 编辑器预览"现在"的时间回跳
-     */
-    fun mergeEditedWatermark(frozen: WatermarkState, edited: WatermarkState): WatermarkState =
-        frozen.copy(
-            fields = edited.fields,
-            style = edited.style,
-            templateId = edited.templateId,
-        )
 
     // ---------- 图片水印（v0.6.63，用户需求 2026-12-08） ----------
 
@@ -1416,16 +1386,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         container.repository.update { st ->
             st.copy(fields = st.fields.filterNot { it.id == id && it.type == FieldType.IMAGE })
         }
-    }
-
-    /**
-     * 确认标注期间进水印编辑器（用户需求 2026-11-03）：置编辑标志。编辑器保存=仓库
-     * WatermarkState 更新，返回后 ConfirmArea 显示与 confirmSave 烧录经
-     * mergeEditedWatermark 合并（内容/样式/模板跟仓库走，位置/旋转/动态值保持快门
-     * 定格）。不在这里冻结——编辑发生在进入之后，此刻拷贝拿不到编辑结果
-     */
-    fun onEnterEditWatermarkFromConfirm() {
-        _ui.update { if (it.confirming) it.copy(confirmEditWatermark = true) else it }
     }
 
     // ---------- 闪光灯 ----------
@@ -1543,7 +1503,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         // 普通模式补一次高精度取点。自动导航模式已有持续请求，无须等待定位再拍照。
         locationSource.requestFreshFix()
         playShutterIfNeeded()
-        val frameRotation = frameRotationFor(quantizedRoll.value)
+        val captureRoll = quantizedRoll.value
+        val frameRotation = frameRotationFor(captureRoll)
+        val captureProject = projects.value.current
+        val capturedState = watermark.value.let { if (it.followGravity) it.copy(rotationDeg = captureRoll.toFloat()) else it }
         // 成片镜像（v0.6.52）：按快门瞬间的镜头与开关定格，之后改设置不影响这张
         val mirror = mirrorFor(e.frontCamera)
         val file = File(context.cacheDir, "photo_${System.currentTimeMillis()}.jpg")
@@ -1554,7 +1517,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                 return@takePhoto
             }
             // JPEG 已采集，立即定格。后台解码、确认、标注和另存都共用同一地点。
-            val capturedState = effectiveWatermark.value
             val capturedValues = dynamic.value.copy(navigationFix = locationSource.captureNavigationFix())
             if (capturedState.fields.any { it.type == FieldType.NAV_QR && it.enabled } &&
                 capturedState.navigationStamp(capturedValues) == null
@@ -1568,21 +1530,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                     runCatching {
                         val upright = decodeUpright(file, mirror = mirror)
                         confirmTempFile = file
-                        confirmFrameRotation = frameRotation
                         // 按下快门定格：水印状态/时间/位置冻结（用户拍板 2026-10-16），
                         // 工具跨照片记忆不重置
                         _ui.update {
                             it.copy(
-                                confirming = true,
+                                confirmation = PhotoConfirmation(
+                                    captureProject, capturedState, capturedValues, captureRoll, frameRotation,
+                                ),
                                 confirmBitmap = upright,
                                 annotations = emptyList(),
                                 textItems = emptyList(),
                                 annotationColor = 0xFFFF5252L,
-                                confirmWatermark = capturedState,
-                                confirmDynamic = capturedValues,
-                                confirmRoll = quantizedRoll.value,
-                                confirmFrameRotation = frameRotation,
-                                confirmEditWatermark = false,
                                 capturing = false,
                             )
                         }
@@ -1599,7 +1557,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             viewModelScope.launch(Dispatchers.IO) {
                 try {
                     burnAndSave(file, frameRotation, mirror, capturedState, capturedValues)
-                    incrementCount()
+                    withContext(Dispatchers.Main.immediate) { container.repository.incrementCount(captureProject) }
                     _ui.update { it.copy(capturing = false) }
                     _mediaVersion.value += 1
                 } catch (t: Throwable) {
@@ -1741,9 +1699,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         val bmp = _ui.value.confirmBitmap
         _ui.update {
             it.copy(
-                confirming = false, confirmBitmap = null, annotations = emptyList(),
-                textItems = emptyList(), confirmWatermark = null, confirmDynamic = null,
-                confirmEditWatermark = false,
+                confirmation = null, confirmBitmap = null, annotations = emptyList(),
+                textItems = emptyList(), selectedTextId = null,
             )
         }
         bmp?.recycle()
@@ -1754,16 +1711,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     /** 确认保存：标注画上照片 → 标注+水印一张、水印一张、（可选）原图一张（用户拍板语义） */
     fun confirmSave() {
         val st = _ui.value
-        if (!st.confirming || st.capturing) return
+        if (st.capturing) return
+        val confirmation = st.confirmation ?: return
         val photo = st.confirmBitmap ?: return
         val file = confirmTempFile ?: return
-        val frameRotation = confirmFrameRotation
+        // 在退出确认页前锁定目标工程，后台绘制期间再次切组也不会改变成片或文件名。
+        val target = confirmation.resolve(projects.value)
         confirmTempFile = null
         _ui.update {
             it.copy(
-                confirming = false, confirmBitmap = null, annotations = emptyList(),
-                textItems = emptyList(), confirmWatermark = null, confirmDynamic = null,
-                confirmEditWatermark = false,
+                confirmation = null, confirmBitmap = null, annotations = emptyList(),
+                textItems = emptyList(), selectedTextId = null,
                 capturing = true,
             )
         }
@@ -1771,20 +1729,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             var annotated: Bitmap = photo
             try {
                 annotated = drawAnnotations(photo, st.annotations, st.textItems)
-                // 标注期间进过编辑器：烧录用编辑后的水印（合并冻结态），否则用
-                // 快门瞬间冻结的原状态（v0.6.15）
-                val wm = if (st.confirmEditWatermark && st.confirmWatermark != null) {
-                    mergeEditedWatermark(st.confirmWatermark, container.repository.state.value)
-                } else {
-                    st.confirmWatermark ?: effectiveWatermark.value
-                }
                 saveConfirmed(
-                    file, photo, annotated, frameRotation,
-                    wm,
-                    st.confirmDynamic ?: dynamic.value,
+                    file, photo, annotated, confirmation.frameRotation,
+                    target.state, confirmation.dynamic, target.name,
                     st.annotations, st.textItems,
                 )
-                incrementCount()
+                withContext(Dispatchers.Main.immediate) { container.repository.incrementCount(target.id) }
                 _ui.update { it.copy(capturing = false) }
                 _mediaVersion.value += 1
             } catch (t: Throwable) {
@@ -1893,6 +1843,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         frameRotation: Int,
         wmState: WatermarkState,
         dyn: DynamicValues,
+        pName: String,
         anns: List<CameraUiState.PhotoAnnotation>,
         texts: List<CameraUiState.TextItem>,
     ) {
@@ -1921,7 +1872,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             return out
         }
         val saveOriginal = container.repository.saveOriginal.value
-        val pName = currentProjectName()
         if (saveOriginal) {
             runCatching { MediaSaver.saveBitmap(context, photo, takenAt, treeUri = saveTreeUri(), projectName = pName) }
         }
@@ -2060,18 +2010,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                 patch?.bitmap?.recycle()
             }
         }.getOrNull()
-    }
-
-    /** 拍照保存成功后计数 +1（本次成片显示拍照时的值，下一次拍摄递增） */    private fun incrementCount() = container.repository.update { st ->
-        st.copy(
-            fields = st.fields.map { f ->
-                if (f.type == FieldType.COUNT && f.enabled) {
-                    f.copy(value = ((f.value.filter { it.isDigit() }.toIntOrNull() ?: 0) + 1).toString())
-                } else {
-                    f
-                }
-            },
-        )
     }
 
     // ---------- 录像 ----------

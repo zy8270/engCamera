@@ -76,8 +76,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.engcamera.data.DynamicValues
-import com.engcamera.data.WatermarkState
 import com.engcamera.i18n.I18n
 import com.engcamera.ui.Disclosure
 import com.engcamera.ui.theme.LocalAppDarkTheme
@@ -93,8 +91,7 @@ import kotlin.math.sin
 
 /**
  * 拍照后确认区：圆角框贴合照片，支持手势标注（箭头/矩形/笔刷/文字）和
- * 右下角逐笔撤销。水印以快门瞬间冻结的状态
- * 叠加显示（时间/位置定格，v195）。层级（自下而上）：照片 → 水印 → 笔画 → 文字元素
+ * 右下角逐笔撤销。水印随工程组变化，拍摄时间和地点定格。层级（自下而上）：照片 → 水印 → 笔画 → 文字元素
  * → 手势层——标注盖在水印之上（与保存一致）。
  * v225：画框与标注栈抽为 [AnnotationFrame]，与「添加水印」模式共用。
  */
@@ -103,8 +100,6 @@ internal fun ConfirmArea(
     modifier: Modifier,
     vm: CameraViewModel,
     ui: CameraUiState,
-    effective: WatermarkState,
-    dynamic: DynamicValues,
     // 标注期间进水印编辑器（用户需求 2026-11-03）：点左下角编辑按钮跳编辑器
     onOpenEditor: () -> Unit,
 ) {
@@ -121,18 +116,11 @@ internal fun ConfirmArea(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        // 冻结的水印状态/时间（快门瞬间定格，v195）。v0.6.15：标注期间进过编辑器
-        // 的话，内容/样式/模板跟编辑后的仓库走（mergeEditedWatermark），位置/旋转/
-        // 动态值保持定格。仓库状态用 collectAsState 收集（响应式）——编辑器返回后
-        // 自动重组拿到新内容
-        val repoWm by vm.watermark.collectAsState()
-        val frozenWm = ui.confirmWatermark
-            ?.let { base -> if (ui.confirmEditWatermark) vm.mergeEditedWatermark(base, repoWm) else base }
-            ?: effective
-        val frozenDyn = ui.confirmDynamic ?: dynamic
-        // 水印块包围盒（v232 确认页也接长按拖动：WatermarkOverlay 上报，
-        // AnnotationFrame 命中判定用；拖动只改冻结态 confirmWatermark）
-        var wmBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        val confirmation = ui.confirmation ?: return@Box
+        val groups by vm.projects.collectAsState()
+        val displayed = remember(confirmation, groups) { confirmation.resolve(groups).state }
+        // 水印块包围盒用于标注时长按命中。切组时清掉上一组的触摸区域。
+        var wmBounds by remember(groups.current, displayed.templateId) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         // 采样 provider 必须实例稳定：拖动水印时 ui 逐帧更新，内联 lambda 每次重组
         // 都是新实例会让玻璃渲染管线逐帧重启（v232 同 WatermarkOverlay 管线重构）
         val photoProvider = remember(photo) { { photo } }
@@ -145,14 +133,7 @@ internal fun ConfirmArea(
             fitFrameToPhoto = true,
             watermarkBounds = { wmBounds },
             onWatermarkDrag = { dx, dy -> vm.onDragConfirmWatermark(dx, dy) },
-            // 标注期间进水印编辑器（v0.6.15 用户需求）：改的是快门瞬间冻结的水印。
-            // 置编辑标志；返回后 ConfirmArea 显示与 confirmSave 烧录都经
-            // mergeEditedWatermark 合并（内容/样式/模板跟编辑器保存后的仓库走，
-            // 位置/旋转/时间动态值保持快门定格）
-            onEditWatermark = {
-                vm.onEnterEditWatermarkFromConfirm()
-                onOpenEditor()
-            },
+            onEditWatermark = onOpenEditor,
         ) {
             if (photo != null && !photo.isRecycled) {
                 // remember 化：否则每次重组 asImageBitmap() 都新建实例 → 纹理反复重传
@@ -163,7 +144,7 @@ internal fun ConfirmArea(
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxSize(),
                 )
-                // 水印浮层（冻结状态）：置于笔画之下（标注盖水印，与保存层级一致）。
+                // 当前工程的水印浮层：置于笔画之下（标注盖水印，与保存层级一致）。
                 // 与烧录 drawOnCanvas(gravityAnchor=true) 完全同构（v210）：确认页照片
                 // 正立显示（图片系=重力系），锚点直接落位（gravityRollDeg=0）；水印块
                 // 旋转按快门时刻 frameRotation 补偿（横拍/倒置文字在成片里摆正，
@@ -171,9 +152,9 @@ internal fun ConfirmArea(
                 // minOf(w,h) 一致，否则预览比成片大）。长按水印块可拖动改位（v232，
                 // 保存用它烧录；拖动期间玻璃卡经轮询按新位置重渲采样）
                 com.engcamera.watermark.WatermarkOverlay(
-                    state = frozenWm,
-                    dynamic = frozenDyn,
-                    rotationDeg = frozenWm.rotationDeg + ui.confirmFrameRotation,
+                    state = displayed,
+                    dynamic = confirmation.dynamic,
+                    rotationDeg = displayed.rotationDeg + confirmation.frameRotation,
                     onTap = { },
                     onDrag = { _, _ -> },
                     modifier = Modifier.fillMaxSize(),
@@ -219,7 +200,7 @@ internal fun AnnotationFrame(
     watermarkBounds: () -> androidx.compose.ui.geometry.Rect? = { null },
     onWatermarkDrag: ((dxNorm: Float, dyNorm: Float) -> Unit)? = null,
     // 标注期间进水印编辑器（用户需求 2026-11-03）：非 null 时白框左下角显示编辑
-    // 按钮，点击回调（拍照确认页重新冻结水印/添加水印页直接进编辑器，见调用方）。
+    // 按钮，点击进入编辑器。
     // null = 不显示该按钮（其他调用方行为不变）。
     // 注意：必须放在 photoContent 之前——尾随 lambda 绑参数表末位
     onEditWatermark: (() -> Unit)? = null,

@@ -6,7 +6,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,15 +21,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -70,13 +67,13 @@ import com.engcamera.data.DynamicValues
 import com.engcamera.data.FieldType
 import com.engcamera.data.TemplateBackend
 import com.engcamera.data.TemplateOptionDef
-import com.engcamera.data.TemplatePresets
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.WatermarkState
 import com.engcamera.data.WatermarkStyle
 import com.engcamera.data.WatermarkTemplate
 import com.engcamera.ui.theme.ChromeScrim
 import com.engcamera.ui.Disclosure
+import com.engcamera.ui.ReorderableGrid
 import com.engcamera.ui.disclosureArrow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -92,8 +89,7 @@ val SAMPLE_DYNAMIC = DynamicValues(
 )
 
 /**
- * 水印模板选择器：屏幕居中面板，三列网格展示全部模板（原生 7 + 网页 3 + 用户导入）。
- * 点卡片即应用；长按用户导入的模板删除；头部可导入/导出 HTML 模板。
+ * 水印模板选择器：点击应用，长按拖动所有模板。导入的模板通过卡片右上角按钮删除。
  */
 @Composable
 fun TemplateSelector(
@@ -103,8 +99,7 @@ fun TemplateSelector(
 ) {
     val context = LocalContext.current
     val state by vm.state.collectAsState()
-    val userTpls by vm.userTemplates.collectAsState()
-    val templates = remember(userTpls) { TemplatePresets.all + userTpls }
+    val templates by vm.orderedTemplates.collectAsState()
     var deleteTarget by remember { mutableStateOf<WatermarkTemplate?>(null) }
 
     var showImport by remember { mutableStateOf(false) }
@@ -177,7 +172,7 @@ fun TemplateSelector(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                I18n.t("点卡片应用 · 长按导入模板可删除"),
+                                I18n.t("点按切换 · 长按拖动排序"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -204,26 +199,26 @@ fun TemplateSelector(
                     }
                     Spacer(Modifier.height(8.dp))
 
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
+                    ReorderableGrid(
+                        entries = templates,
+                        key = { it.id },
+                        columns = 3,
+                        spacing = 8.dp,
+                        onMove = vm::reorderTemplates,
                         modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(templates, key = { it.id }) { tpl ->
-                            TemplateCard(
-                                template = tpl,
-                                selected = tpl.id == state.templateId,
-                                onApply = {
-                                    vm.applyTemplate(tpl.id)
-                                    // 选中即自动返回编辑器（用户拍板 2026-10-16）
-                                    onDismiss()
-                                },
-                                onLongPress = {
-                                    if (!tpl.builtIn) deleteTarget = tpl
-                                },
-                            )
-                        }
+                        reorderEnabled = visible,
+                    ) { tpl, movement, lifted ->
+                        TemplateCard(
+                            template = tpl,
+                            selected = tpl.id == state.templateId,
+                            modifier = movement,
+                            lifted = lifted,
+                            onApply = {
+                                vm.applyTemplate(tpl.id)
+                                onDismiss()
+                            },
+                            onDelete = { deleteTarget = tpl },
+                        )
                     }
                 }
             }
@@ -290,15 +285,22 @@ fun TemplateSelector(
 private const val Toast_SHORT = 0
 
 /** 三列网格里的单个模板卡片：预览缩略图 + 名称 */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun TemplateCard(
     template: WatermarkTemplate,
     selected: Boolean,
+    modifier: Modifier,
+    lifted: Boolean,
     onApply: () -> Unit,
-    onLongPress: () -> Unit,
+    onDelete: () -> Unit,
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (lifted) MaterialTheme.colorScheme.surface else Color.Transparent)
+            .clickable(enabled = !lifted, onClick = onApply),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Box(
             Modifier
                 .fillMaxWidth()
@@ -306,22 +308,21 @@ private fun TemplateCard(
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surface)
                 .border(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) {
+                    width = if (selected || lifted) 2.dp else 1.dp,
+                    color = if (selected || lifted) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.outlineVariant
                     },
                     shape = RoundedCornerShape(12.dp),
-                )
-                .combinedClickable(onClick = onApply, onLongClick = onLongPress)
-                .padding(5.dp),
+                ),
         ) {
-            TemplateThumb(template, Modifier.fillMaxSize())
+            TemplateThumb(template, Modifier.fillMaxSize().padding(5.dp))
             if (selected) {
                 Box(
                     Modifier
-                        .align(Alignment.TopEnd)
+                        .align(if (template.builtIn) Alignment.TopEnd else Alignment.TopStart)
+                        .padding(5.dp)
                         .size(20.dp)
                         .background(MaterialTheme.colorScheme.primary, CircleShape),
                     contentAlignment = Alignment.Center,
@@ -331,6 +332,24 @@ private fun TemplateCard(
                         contentDescription = I18n.t("当前模板"),
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
+            if (!template.builtIn) {
+                IconButton(
+                    onClick = onDelete,
+                    enabled = !lifted,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(2.dp)
+                        .size(28.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = I18n.t("删除模板") + " " + template.name,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }

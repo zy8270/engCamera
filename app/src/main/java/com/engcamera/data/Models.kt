@@ -504,3 +504,14 @@ data class TemplateExport(
     val options: List<TemplateOptionDef> = emptyList(),
     val state: WatermarkState,
 )
+
+/** 未启用计数时保持原值。成片显示保存前的数值，下一张才使用新数值。 */
+internal fun WatermarkState.incrementPhotoCount(): WatermarkState {
+    if (fields.none { it.type == FieldType.COUNT && it.enabled }) return this
+    return copy(fields = fields.map { field ->
+        if (field.type == FieldType.COUNT && field.enabled) {
+            val value = field.value.filter { it.isDigit() }.toIntOrNull() ?: 0
+            field.copy(value = (value + 1).toString())
+        } else field
+    })
+}

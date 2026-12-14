@@ -1,7 +1,7 @@
 package com.engcamera.data
 
-/** to 是拖放后的最终下标，跨行移动时其余工程依次让位。 */
-internal fun <T> List<T>.moveProject(from: Int, to: Int): List<T> {
+/** to 是拖放后的最终下标，跨行移动时其余卡片依次让位。 */
+internal fun <T> List<T>.moveGridItem(from: Int, to: Int): List<T> {
     if (from == to || from !in indices || to !in indices) return this
     return toMutableList().apply { add(to, removeAt(from)) }
 }

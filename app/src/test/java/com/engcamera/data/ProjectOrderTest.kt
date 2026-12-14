@@ -14,22 +14,22 @@ class ProjectOrderTest {
     )
 
     @Test fun movingAcrossGridRowsShiftsInterveningCardsInBothDirections() {
-        val moved = ids.moveProject(1, 4)
+        val moved = ids.moveGridItem(1, 4)
         assertEquals(listOf("a", "c", "d", "e", "b"), moved)
-        assertEquals(ids, moved.moveProject(4, 1))
+        assertEquals(ids, moved.moveGridItem(4, 1))
         assertEquals(listOf("a", "b", "c", "d", "e"), ids)
     }
 
     @Test fun movingBetweenEndsWorksWithAnOddLastRow() {
-        assertEquals(listOf("b", "c", "d", "e", "a"), ids.moveProject(0, ids.lastIndex))
-        assertEquals(listOf("e", "a", "b", "c", "d"), ids.moveProject(ids.lastIndex, 0))
+        assertEquals(listOf("b", "c", "d", "e", "a"), ids.moveGridItem(0, ids.lastIndex))
+        assertEquals(listOf("e", "a", "b", "c", "d"), ids.moveGridItem(ids.lastIndex, 0))
     }
 
     @Test fun cancellingOrMissingTheGridLeavesTheOriginalListUntouched() {
         for ((from, to) in listOf(1 to 1, -1 to 0, 1 to -1, 5 to 0, 1 to 5)) {
-            assertSame(ids, ids.moveProject(from, to))
+            assertSame(ids, ids.moveGridItem(from, to))
         }
-        assertSame(groups, groups.reorderedProjects(ids.moveProject(0, 3).moveProject(3, 0)))
+        assertSame(groups, groups.reorderedProjects(ids.moveGridItem(0, 3).moveGridItem(3, 0)))
     }
 
     @Test fun staleIncompleteOrDuplicateOrdersFailAsAWhole() {
@@ -48,7 +48,7 @@ class ProjectOrderTest {
     }
 
     @Test fun idOrderPreservesActiveProjectAndEditsMadeDuringDrag() {
-        val order = ids.moveProject(2, 0)
+        val order = ids.moveGridItem(2, 0)
         val edited = groups.projects[2].copy(name = "新名称", state = WatermarkState(templateId = "edited"))
         val latest = groups.copy(projects = groups.projects.map { if (it.id == "c") edited else it })
         val sorted = latest.reorderedProjects(order)
@@ -59,8 +59,8 @@ class ProjectOrderTest {
     }
 
     @Test fun successiveMovesSurviveTheExistingProjectsJsonFormat() {
-        val first = groups.reorderedProjects(ids.moveProject(2, 0))
-        val second = first.reorderedProjects(first.projects.map { it.id }.moveProject(4, 1))
+        val first = groups.reorderedProjects(ids.moveGridItem(2, 0))
+        val second = first.reorderedProjects(first.projects.map { it.id }.moveGridItem(4, 1))
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         val restored = json.decodeFromString<ProjectGroups>(json.encodeToString(second))
         assertEquals(listOf("c", "e", "a", "b", "d"), restored.projects.map { it.id })

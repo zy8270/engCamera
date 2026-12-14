@@ -1149,8 +1149,6 @@ fun CameraScreen(
                             modifier = Modifier,
                             vm = vm,
                             ui = ui,
-                            effective = effective,
-                            dynamic = dynamic,
                             // 标注期间进水印编辑器：确认态相机已关，截帧只会拿到空/陈旧
                             // 画面——清掉旧帧让编辑器走几何图案背景（与添加水印同款，v226）
                             onOpenEditor = {
@@ -1352,7 +1350,7 @@ fun CameraScreen(
                             com.engcamera.editor.EditorScreen(
                                 embedded = true,
                                 photoValues = when {
-                                    ui.confirming -> ui.confirmDynamic
+                                    ui.confirming -> ui.confirmation?.dynamic
                                     ui.annotating -> ui.annotateQueue.getOrNull(ui.annotateIndex)?.let {
                                         dynamic.copy(navigationFix = it.navigationFix)
                                     }
@@ -1401,7 +1399,7 @@ fun CameraScreen(
             // 工程组快捷切换选择器（与编辑器共用）
             com.engcamera.projectgroup.ProjectGroupSelector(
                 visible = showProjectGroups,
-                dynamic = dynamic,
+                dynamic = ui.confirmation?.dynamic ?: dynamic,
                 handler = vm,
                 onDismiss = { showProjectGroups = false },
             )

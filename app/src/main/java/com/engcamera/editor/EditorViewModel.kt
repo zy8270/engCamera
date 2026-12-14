@@ -80,7 +80,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
 
     // ---------- 水印模板 ----------
 
-    val userTemplates: StateFlow<List<com.engcamera.data.WatermarkTemplate>> = repo.userTemplates
+    val orderedTemplates = repo.orderedTemplates
+
+    fun reorderTemplates(ids: List<String>) = repo.reorderTemplates(ids)
 
     fun applyTemplate(id: String) = repo.applyTemplate(id)
 

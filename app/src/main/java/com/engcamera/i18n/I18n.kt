@@ -479,7 +479,6 @@ private val EN_DICT: Map<String, String> = mapOf(
     "标题" to "Title",
     "每次拍照自动 +1" to "+1 after each shot",
     "浏览手机相册需要存储权限" to "Storage permission needed for gallery",
-    "点卡片应用 · 长按导入模板可删除" to "Tap to apply · long-press imported to delete",
     "照片与录像" to "Photos & videos",
     "相机初始化失败：{msg}" to "Camera init failed: {msg}",
     "确定删除导入的模板《{name}》？" to "Delete imported template “{name}”?",

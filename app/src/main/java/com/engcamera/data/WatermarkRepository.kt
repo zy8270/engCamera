@@ -50,6 +50,7 @@ class WatermarkRepository(private val context: Context) {
     private val backMirrorKey = booleanPreferencesKey("back_mirror")
     private val themeModeKey = stringPreferencesKey("theme_mode")
     private val templatesKey = stringPreferencesKey("templates_v1") // 用户导入的水印模板
+    private val templateOrderKey = stringPreferencesKey("template_order_v1")
     private val deletableMigratedKey = booleanPreferencesKey("deletable_migrated_v1")
     /** v0.6.68：图片水印位置从「相对水印块」改为「画面绝对坐标」的一次性迁移 */
     private val imageAbsPosMigratedKey = booleanPreferencesKey("image_abs_pos_migrated_v1")
@@ -281,9 +282,9 @@ class WatermarkRepository(private val context: Context) {
     private val _loaded = MutableStateFlow(false)
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
-    /** 用户导入的水印模板（内置模板见 TemplatePresets） */
-    private val _userTemplates = MutableStateFlow<List<WatermarkTemplate>>(emptyList())
-    val userTemplates: StateFlow<List<WatermarkTemplate>> = _userTemplates.asStateFlow()
+    /** 所有工程共用模板顺序，独立于每个工程正在使用的模板。 */
+    private val _orderedTemplates = MutableStateFlow(TemplatePresets.all)
+    val orderedTemplates: StateFlow<List<WatermarkTemplate>> = _orderedTemplates.asStateFlow()
 
     /** 工程组：多份水印配置快速切换；current 的 state 始终等于 state 流 */
     private val _projects = MutableStateFlow(ProjectGroups())
@@ -452,16 +453,16 @@ class WatermarkRepository(private val context: Context) {
                     }
                 }
             }
-            // 用户导入模板
-            context.appDataStore.data.first()[templatesKey]?.let { raw ->
-                runCatching { json.decodeFromString<List<WatermarkTemplate>>(raw) }
-                    .onSuccess { _userTemplates.value = it }
-            }
-            // 模板解析桥：内置 + 用户导入
-            WatermarkTemplates.resolver = { id ->
-                TemplatePresets.find(id)
-                    ?: _userTemplates.value.firstOrNull { it.id == id }
-            }
+            // 模板本体仍用原格式，顺序单独读取。升级旧版时沿用原先的内置及导入顺序。
+            val templatePrefs = context.appDataStore.data.first()
+            val imported = templatePrefs[templatesKey]?.let { raw ->
+                runCatching { json.decodeFromString<List<WatermarkTemplate>>(raw) }.getOrNull()
+            }.orEmpty()
+            val savedOrder = templatePrefs[templateOrderKey]?.let { raw ->
+                runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
+            }.orEmpty()
+            _orderedTemplates.value = templatesInSavedOrder(TemplatePresets.all + imported, savedOrder)
+            WatermarkTemplates.resolver = { id -> _orderedTemplates.value.firstOrNull { it.id == id } }
             // 一次性迁移：deletable 标志（旧数据按类型规则：仅 NOTE/CUSTOM 可删），覆盖所有工程槽位
             if (context.appDataStore.data.first()[deletableMigratedKey] != true) {
                 fun migrate(fields: List<WatermarkField>) = fields.map {
@@ -486,6 +487,8 @@ class WatermarkRepository(private val context: Context) {
             if (context.appDataStore.data.first()[imageAbsPosMigratedKey] == true) {
                 scope.launch { context.appDataStore.edit { it.remove(imageAbsPosMigratedKey) } }
             }
+            // 当前工程和单独保存的水印可能经历了不同的旧版迁移，首读后统一为相机实际状态。
+            syncCurrentProject(_state.value)
             _loaded.value = true
             // 图片水印（v0.6.63）：清理不再被任何工程引用的图片文件。
             // 按引用集合统一清（同一张图可能被多个工程引用：新建工程会复制当前工程）
@@ -792,13 +795,29 @@ class WatermarkRepository(private val context: Context) {
             remaining = listOf(ProjectGroupEntry("default", "默认工程", WatermarkState()))
         }
         var nextCurrent = g.current
-        if (remaining.none { it.id == g.current }) {
+        if (g.current in ids || remaining.none { it.id == g.current }) {
             nextCurrent = remaining.first().id
             _state.value = remaining.first().state
         }
         g = g.copy(current = nextCurrent, projects = remaining)
         _projects.value = g
         scope.launch { persistStateToDisk() }
+    }
+
+    /** 成片保存成功后在主线程调用。保存期间如已切组，只递增原目标工程，不能影响新组。 */
+    fun incrementCount(projectId: String) {
+        val groups = _projects.value
+        val entry = groups.projects.firstOrNull { it.id == projectId } ?: return
+        val next = entry.state.incrementPhotoCount()
+        if (next === entry.state) return
+        if (groups.current == projectId) {
+            update { next }
+        } else {
+            _projects.value = groups.copy(
+                projects = groups.projects.map { if (it.id == projectId) it.copy(state = next) else it },
+            )
+            scope.launch { persistStateToDisk() }
+        }
     }
 
     fun setVolumeShutter(value: Boolean) {
@@ -1109,10 +1128,29 @@ class WatermarkRepository(private val context: Context) {
         return "${tpl.name}.json" to text
     }
 
+    fun reorderTemplates(ids: List<String>) {
+        while (true) {
+            val before = _orderedTemplates.value
+            val next = before.reorderedTemplates(ids)
+            if (next === before) return
+            if (_orderedTemplates.compareAndSet(before, next)) break
+        }
+        persistTemplates(orderOnly = true)
+    }
+
     private fun addUserTemplate(tpl: WatermarkTemplate) {
-        _userTemplates.value = _userTemplates.value + tpl
+        _orderedTemplates.update { it + tpl }
+        persistTemplates()
+    }
+
+    private fun persistTemplates(orderOnly: Boolean = false) {
         scope.launch {
-            context.appDataStore.edit { it[templatesKey] = json.encodeToString(_userTemplates.value) }
+            // 进入串行写入后再读最新值。拖动只写 ID，不重复序列化 HTML 和模板快照。
+            context.appDataStore.edit { prefs ->
+                val current = _orderedTemplates.value
+                prefs[templateOrderKey] = json.encodeToString(current.map { it.id })
+                if (!orderOnly) prefs[templatesKey] = json.encodeToString(current.filterNot { it.builtIn })
+            }
         }
     }
 
@@ -1195,11 +1233,10 @@ class WatermarkRepository(private val context: Context) {
 
     /** 删除用户导入的模板；当前工程正在用它则先切回经典 */
     fun deleteUserTemplate(id: String) {
+        if (_orderedTemplates.value.none { it.id == id && !it.builtIn }) return
         if (_state.value.templateId == id) applyTemplate("classic")
-        _userTemplates.value = _userTemplates.value.filterNot { it.id == id }
-        scope.launch {
-            context.appDataStore.edit { it[templatesKey] = json.encodeToString(_userTemplates.value) }
-        }
+        _orderedTemplates.update { templates -> templates.filterNot { it.id == id } }
+        persistTemplates()
     }
 
     /** 批量重置勾选的工程：模板/样式/宽度/字段值全部回默认（保留各自锚点、旋转角与重力设置） */

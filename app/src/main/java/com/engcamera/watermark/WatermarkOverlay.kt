@@ -194,7 +194,7 @@ fun WatermarkOverlay(
             value = current
         }
         val block = remember(
-            textFieldsKey, state.style, effDynamic, widthPx, heightPx, scaleByShortSide, rotationDeg, webTick,
+            state.templateId, textFieldsKey, state.style, effDynamic, widthPx, heightPx, scaleByShortSide, rotationDeg, webTick,
             // 品牌 logo（v0.6.16）：logo 位图参与渲染，切换/开关/换图都要重渲
             state.logoEnabled, state.logoFile,
         ) {

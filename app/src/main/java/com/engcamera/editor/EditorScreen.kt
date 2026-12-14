@@ -212,7 +212,8 @@ fun EditorScreen(
     }
     val state by vm.state.collectAsState()
     val liveValues by vm.dynamic.collectAsState()
-    val dynamic = if (photoValues == null) liveValues else liveValues.copy(navigationFix = photoValues.navigationFix)
+    // 拍后编辑与工程组预览都应沿用该照片的时间、天气及位置。
+    val dynamic = photoValues ?: liveValues
     val rotationDeg by vm.rotationDeg.collectAsState()
     val autoLocation by vm.locationText.collectAsState()
     val weatherText by vm.weatherText.collectAsState()
