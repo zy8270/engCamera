@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/latest/engCamera-latest.apk">⬇️ Download Android (Cloudflare mirror, faster in China)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.68/engCamera-v0.6.68-365.apk">⬇️ Download v0.6.68 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
