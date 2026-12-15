@@ -9,7 +9,6 @@ import android.graphics.BitmapFactory
 import android.media.MediaActionSound
 import android.graphics.Canvas
 import android.graphics.Matrix
-import android.graphics.Paint
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import android.os.SystemClock
@@ -56,7 +55,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 import com.engcamera.i18n.I18n
 
 data class CameraUiState(
@@ -2429,7 +2427,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
      */
     fun saveCollage() {
         val st = _ui.value
-        if (!st.collageMode || st.collageSaving) return
+        if (!st.collageMode || st.collageSaving || st.collageCapturing) return
         val items = st.collageItems
         if (items.isEmpty()) {
             // 没拍照就点确认 = 退出拼图模式（用户需求）
@@ -2437,6 +2435,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             return
         }
         val settings = container.repository.collage.value
+        val originals = settings.originalsFor(items)
+        val projectName = currentProjectName()
+        val treeUri = saveTree.value?.first
         _ui.update {
             it.copy(
                 collageSaving = true,
@@ -2447,15 +2448,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         collageSaveJob = viewModelScope.launch(Dispatchers.IO) {
             var page: Bitmap? = null
             try {
-                // 预算 = 堆上限 × 50%，并封顶 72MP。
-                // 实测（imgcache/_analysis/collage_math2.py）：这个档位下最常见的
-                // 「2 列 4 张」（71.4MP）与「1 列 4 张」（55.9MP）都保持原生分辨率零缩放；
-                // 画布 272MB + 单张解码 ≈ 320MB，512MB 堆留 190MB 给编码缓冲，安全
-                val maxPixels = minOf(
-                    (Runtime.getRuntime().maxMemory() * 0.50).toLong(),
-                    72_000_000L,
-                )
-                val layout = CollageRenderer.layout(items, settings.columns, settings, maxPixels)
+                val layout = CollageRenderer.outputLayout(items, settings)
                 ensureActive()
                 page = Bitmap.createBitmap(layout.pageW, layout.pageH, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(page)
@@ -2479,52 +2472,15 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                         )
                     }
                     val rect = layout.cellRect(idx)
-                    val bmp = decodeForCell(item, rect.width(), rect.height()) ?: return@forEachIndexed
-                    // 模糊底必须用**未烧水印的干净原图**生成（用户反馈 2026-11-15：
-                    // 之前用烧过水印的位图做模糊，背景里会出现一份重复的水印文字）。
-                    // 所以在 drawOnCanvas 之前先取模糊副本，画完再由 finally 统一回收
-                    val blurBg = if (layout.fixedGrid && layout.fill == com.engcamera.data.CellFill.BLUR) {
-                        runCatching { blurForFill(bmp) }.getOrNull()
-                    } else {
-                        null
+                    val bmp = CollagePhotos.decode(item, rect.width(), rect.height())
+                        ?: error(I18n.t("图片读取失败"))
+                    val photo = CollagePhotos.prepare(item, bmp, layout.fill == com.engcamera.data.CellFill.BLUR) {
+                        antiFakeCodeFor(item.watermark, bmp, item.dynamic)
                     }
                     try {
-                        // 烧水印：用该张冻结的 state/dynamic（B 语义），几何与 burnAndSave 一致。
-                        // 直接在照片位图上画（bmp 内容即照片本体，无需再拷一层）。
-                        // 相册导入的图**不烧水印**（用户需求 2026-11-15：相册里什么样就是什么样）
-                        if (!item.fromGallery) {
-                            val antiFake = antiFakeCodeFor(item.watermark, bmp, item.dynamic)
-                            WatermarkRenderer.drawOnCanvas(
-                                Canvas(bmp),
-                                bmp.width, bmp.height,
-                                item.watermark, item.dynamic,
-                                item.rotationDeg, item.frameRotation,
-                                backdrop = bmp,
-                                gravityAnchor = true,
-                                antiFakeCode = antiFake,
-                            )
-                        }
-                        if (layout.fixedGrid) {
-                            // 新版固定 3:4 等格：先铺格子留白填充（干净原图的模糊底），
-                            // 再等比内嵌**已烧水印**的照片
-                            drawCellFill(canvas, rect, blurBg, layout.fill)
-                            val dst = fitInside(bmp.width, bmp.height, rect)
-                            canvas.drawBitmap(bmp, null, dst, Paint().apply {
-                                isFilterBitmap = true
-                                isAntiAlias = true
-                            })
-                        } else {
-                            // 旧版原尺寸并排：格子已按该张宽高比算好，fitCenter 落位，
-                            // 偏差在 1~2px 内，视觉上等于无白边
-                            val dst = fitCenter(bmp.width, bmp.height, rect)
-                            canvas.drawBitmap(bmp, null, dst, Paint().apply {
-                                isFilterBitmap = true
-                                isAntiAlias = true
-                            })
-                        }
+                        CollagePhotos.draw(canvas, layout, idx, photo)
                     } finally {
-                        blurBg?.recycle()
-                        bmp.recycle()
+                        photo.recycle()
                     }
                 }
 
@@ -2538,10 +2494,15 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                         collageProgressFraction = 0.9f,
                     )
                 }
-                MediaSaver.saveBitmap(
-                    context, page, treeUri = saveTreeUri(),
-                    projectName = currentProjectName(), quality = 98,
-                )
+                MediaSaver.saveCollage(context, page, originals, treeUri, projectName) { number ->
+                    _ui.update {
+                        it.copy(
+                            collageProgress = I18n.t("正在保存原图 {a}/{b}")
+                                .replace("{a}", "$number").replace("{b}", "${originals.size}"),
+                            collageProgressFraction = 0.90f + 0.08f * number / originals.size,
+                        )
+                    }
+                }
                 page.recycle()
                 page = null
 
@@ -2556,7 +2517,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                         collageSaving = false,
                         collageProgress = null,
                         collageProgressFraction = 0f,
-                        toast = if (layout.clamped) {
+                        toast = if (originals.isNotEmpty()) {
+                            I18n.t("已保存拼图和 {n} 张原图").replace("{n}", "${originals.size}")
+                        } else if (layout.clamped) {
                             I18n.t("拼图已保存（{w}×{h}）")
                                 .replace("{w}", "${layout.pageW}")
                                 .replace("{h}", "${layout.pageH}")
@@ -2598,220 +2561,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     fun cancelCollageSave() {
         collageSaveJob?.cancel()
         collageSaveJob = null
-    }
-
-    /**
-     * 解码一张连拍到接近目标尺寸（采样降载），并按 EXIF 转正。
-     * 注意：烧水印需要"未加水印"的原始位图，所以这里返回的是转正后的纯照片。
-     */
-    private fun decodeForCell(item: com.engcamera.data.CollageItem, targetW: Int, targetH: Int): Bitmap? {
-        return runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(item.file.absolutePath, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-            var sample = 1
-            // 目标尺寸按转正后算，采样时用原始尺寸比较即可（采样是 2 的幂，误差可接受）
-            while (bounds.outWidth / (sample * 2) >= targetW &&
-                bounds.outHeight / (sample * 2) >= targetH
-            ) {
-                sample *= 2
-            }
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-                // 必须可变：水印直接烧在这张位图上（BitmapFactory 默认给不可变位图，
-                // Canvas(immutable) 会抛 IllegalStateException）。inMutable 省掉
-                // 一次全分辨率拷贝——拼图逐格处理，拷贝次数直接决定峰值内存
-                inMutable = true
-            }
-            val src = BitmapFactory.decodeFile(item.file.absolutePath, opts) ?: return@runCatching null
-            val deg = runCatching { MediaSaver.exifDegrees(item.file.absolutePath) }.getOrDefault(0)
-            // 成片镜像（v0.6.52）：与取景器同一个开关，按快门瞬间定格在 item.mirror 上
-            if (deg == 0 && !item.mirror) {
-                // inMutable 在个别解码器上仍可能返回不可变位图，兜底拷一份可变的
-                if (src.isMutable) src else src.copy(Bitmap.Config.ARGB_8888, true).also { src.recycle() }
-            } else {
-                val m = Matrix().apply {
-                    if (deg != 0) postRotate(deg.toFloat())
-                    if (item.mirror) postScale(-1f, 1f)
-                }
-                Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true).also {
-                    if (it !== src) src.recycle()
-                }
-            }
-        }.getOrNull()
-    }
-
-    /** 等比放进目标矩形并居中（不裁切、不放大超出） */
-    private fun fitCenter(srcW: Int, srcH: Int, dst: android.graphics.Rect): android.graphics.RectF {
-        if (srcW <= 0 || srcH <= 0) return android.graphics.RectF(dst)
-        val sc = minOf(dst.width().toFloat() / srcW, dst.height().toFloat() / srcH)
-        val w = srcW * sc
-        val h = srcH * sc
-        val left = dst.left + (dst.width() - w) / 2f
-        val top = dst.top + (dst.height() - h) / 2f
-        return android.graphics.RectF(left, top, left + w, top + h)
-    }
-
-    /**
-     * 新版固定等格的「等比内嵌」落位（v0.6.26）：**不放大**，只缩小。
-     *
-     * 与 fitCenter 的区别：格子是 3:4 固定比例，横图内嵌后上下留白、竖图正好填满；
-     * 但解码位图可能比格子大（inSampleSize 只到 2 的幂），也可能略小。这里统一按
-     * 「只缩不放」——参考图里照片宽度恒等于格子宽度（内嵌即贴左右边），所以
-     * 优先按宽度对齐，高度居中。
-     */
-    private fun fitInside(srcW: Int, srcH: Int, dst: android.graphics.Rect): android.graphics.RectF {
-        if (srcW <= 0 || srcH <= 0) return android.graphics.RectF(dst)
-        val sc = minOf(dst.width().toFloat() / srcW, dst.height().toFloat() / srcH)
-        val w = srcW * sc
-        val h = srcH * sc
-        val left = dst.left + (dst.width() - w) / 2f
-        val top = dst.top + (dst.height() - h) / 2f
-        return android.graphics.RectF(left, top, left + w, top + h)
-    }
-
-    /**
-     * 铺格子留白（v0.6.26，按模板选择）：
-     * - [CellFill.GRAY]：浅灰实色 #F0F0F0（今日系参考图，实测 RGB 240,240,240）
-     * - [CellFill.BLUR]：**干净原图**的模糊副本放大铺满（马克系参考图）
-     * - 其余：不铺（旧版布局走不到这里）
-     *
-     * [blurBg] 由调用方在**烧水印之前**生成（用未烧水印的原图），本函数只负责贴图。
-     * 早期版本在这里直接拿烧过水印的位图做模糊，导致背景里出现一份重复的水印文字
-     * （用户反馈 2026-11-15）。传 null 表示模糊失败，退回灰底。
-     */
-    private fun drawCellFill(
-        canvas: Canvas,
-        rect: android.graphics.Rect,
-        blurBg: Bitmap?,
-        fill: com.engcamera.data.CellFill,
-    ) {
-        when (fill) {
-            com.engcamera.data.CellFill.GRAY -> {
-                canvas.drawRect(
-                    rect.left.toFloat(), rect.top.toFloat(),
-                    rect.right.toFloat(), rect.bottom.toFloat(),
-                    Paint().apply { color = CollageRenderer.FILL_GRAY },
-                )
-            }
-
-            com.engcamera.data.CellFill.BLUR -> {
-                // 模糊底只在**本格内**铺：cover 语义会把图放大到溢出格子边界，
-                // 不裁剪就会盖到相邻照片上（用户实测反馈 2026-11-15）
-                canvas.save()
-                canvas.clipRect(
-                    rect.left.toFloat(), rect.top.toFloat(),
-                    rect.right.toFloat(), rect.bottom.toFloat(),
-                )
-                if (blurBg != null) {
-                    val cover = coverRect(blurBg.width, blurBg.height, rect)
-                    canvas.drawBitmap(blurBg, null, cover, Paint().apply {
-                        isFilterBitmap = true
-                        isAntiAlias = true
-                    })
-                } else {
-                    // 模糊失败退回灰底（保证不出现白边）
-                    canvas.drawRect(
-                        rect.left.toFloat(), rect.top.toFloat(),
-                        rect.right.toFloat(), rect.bottom.toFloat(),
-                        Paint().apply { color = CollageRenderer.FILL_GRAY },
-                    )
-                }
-                canvas.restore()
-            }
-
-            com.engcamera.data.CellFill.NONE -> Unit
-        }
-    }
-
-    /**
-     * 生成一张模糊副本（格子留白 BLUR 填充的采样源；调用方负责回收）。
-     *
-     * 做法：先缩到长边 ~160px，再在这么小的图上做两趟盒式模糊（横/纵各一遍），
-     * 最后靠绘制时的双线性放大补足平滑度。全程 O(小图面积)，与照片原生分辨率无关。
-     *
-     * 强度（用户两轮反馈 2026-11-15「拉太糊了不好看」→「再调小一点」）：
-     * 48px+r2（只剩色块）→ 110px+r1 → 现在 **160px+r1**，背景仍明显虚化但保留
-     * 场景结构，看得出是同一张照片。
-     */
-    private fun blurForFill(photo: Bitmap): Bitmap? {
-        val maxDim = 160
-        val sc = maxDim.toFloat() / maxOf(photo.width, photo.height)
-        val tw = (photo.width * sc).roundToInt().coerceAtLeast(2)
-        val th = (photo.height * sc).roundToInt().coerceAtLeast(2)
-        val scaled = Bitmap.createScaledBitmap(photo, tw, th, true)
-        // 尺寸恰好相同时 createScaledBitmap 会原样返回入参——绝不能把调用方的照片位图
-        // 当模糊副本交回去（调用方会 recycle 它，随后的照片贴图就读到已回收的位图），
-        // 这里拷一份独立可变副本
-        val small = if (scaled === photo) {
-            photo.copy(Bitmap.Config.ARGB_8888, true) ?: return null
-        } else {
-            scaled
-        }
-        if (!small.isMutable) {
-            val copy = small.copy(Bitmap.Config.ARGB_8888, true) ?: return null
-            if (small !== scaled) small.recycle() else scaled.recycle()
-            return blurInPlace(copy)
-        }
-        return blurInPlace(small)
-    }
-
-    /** 对一张小图原地做两趟盒式模糊（横 + 纵），返回同一实例 */
-    private fun blurInPlace(small: Bitmap): Bitmap {
-        val w = small.width
-        val h = small.height
-        val src = IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }
-        val tmp = IntArray(w * h)
-        boxBlurPass(src, tmp, w, h, radius = 1, horizontal = true)
-        boxBlurPass(tmp, src, w, h, radius = 1, horizontal = false)
-        small.setPixels(src, 0, w, 0, 0, w, h)
-        return small
-    }
-
-    /** 一趟盒式模糊（horizontal=true 横方向，否则纵方向） */
-    private fun boxBlurPass(
-        input: IntArray,
-        output: IntArray,
-        w: Int,
-        h: Int,
-        radius: Int,
-        horizontal: Boolean,
-    ) {
-        val outer = if (horizontal) h else w
-        val inner = if (horizontal) w else h
-        for (o in 0 until outer) {
-            for (i in 0 until inner) {
-                var a = 0
-                var r = 0
-                var g = 0
-                var b = 0
-                var n = 0
-                for (d in -radius..radius) {
-                    val j = (i + d).coerceIn(0, inner - 1)
-                    val idx = if (horizontal) o * w + j else j * w + o
-                    val px = input[idx]
-                    a += (px ushr 24) and 0xFF
-                    r += (px shr 16) and 0xFF
-                    g += (px shr 8) and 0xFF
-                    b += px and 0xFF
-                    n++
-                }
-                val outIdx = if (horizontal) o * w + i else i * w + o
-                output[outIdx] = ((a / n) shl 24) or ((r / n) shl 16) or ((g / n) shl 8) or (b / n)
-            }
-        }
-    }
-
-    /** cover 语义：铺满目标矩形（放大裁切，不改变宽高比） */
-    private fun coverRect(srcW: Int, srcH: Int, dst: android.graphics.Rect): android.graphics.RectF {
-        if (srcW <= 0 || srcH <= 0) return android.graphics.RectF(dst)
-        val sc = maxOf(dst.width().toFloat() / srcW, dst.height().toFloat() / srcH)
-        val w = srcW * sc
-        val h = srcH * sc
-        val left = dst.left + (dst.width() - w) / 2f
-        val top = dst.top + (dst.height() - h) / 2f
-        return android.graphics.RectF(left, top, left + w, top + h)
     }
 
     override fun onCleared() {

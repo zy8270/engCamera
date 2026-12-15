@@ -23,7 +23,7 @@ import kotlin.math.sqrt
  * 拼图渲染器：版式计算 + 整页装饰绘制。
  *
  * 职责边界：本类只管**页面骨架**（页眉 / 分隔线 / 白缝网格位置 / 备注 / 落款），
- * 照片的解码、逐张烧水印、贴图由调用方（CameraViewModel.saveCollage）负责——因为那部分
+ * 照片的解码、逐张烧水印、贴图由 CollagePhotos 负责——因为那部分
  * 要按每张照片冻结的 WatermarkState 调 WatermarkRenderer.drawOnCanvas，逐张回收位图控内存。
  *
  * 两套版式家族：
@@ -190,6 +190,12 @@ object CollageRenderer {
 
     // ---------- 版式 ----------
 
+    /** 预览和保存按相同的原始尺寸排版，缩略图只在绘制阶段缩放，不能改变断行或边距。 */
+    fun outputLayout(items: List<CollageItem>, settings: CollageSettings): Layout {
+        val budget = minOf(Runtime.getRuntime().maxMemory() / 2, 72_000_000L)
+        return layout(items, settings.columns, settings, budget)
+    }
+
     /**
      * 计算整页版式。按模板家族分派：旧版走 justified rows，新版走 3:4 固定等格。
      *
@@ -287,7 +293,7 @@ object CollageRenderer {
 
         // 先按原生尺寸估总像素，超预算求整体缩放比（迭代收敛：页眉页脚按页宽比例自动跟随）
         var scale = 1f
-        repeat(6) {
+        for (pass in 1..6) {
             val pw = pageWidthFor(noUpscaleCellW * scale)
             val gap = max(8, (pw * gapR).roundToInt())
             val margin = (pw * marginR).roundToInt()
@@ -297,9 +303,9 @@ object CollageRenderer {
             val ph = fixedHeaderH(tpl, pw, headerDateOn(tpl, settings)) + gridH + gap * 2 +
                 fixedFooterH(tpl, pw, settings) + margin
             val total = pw.toDouble() * ph
-            if (total <= maxPixels) return@repeat
+            if (total <= maxPixels) break
             val next = scale * sqrt(maxPixels.toDouble() / total).toFloat() * 0.98f
-            if (next >= scale) return@repeat
+            if (next >= scale) break
             scale = next.coerceAtLeast(0.05f)
         }
 
@@ -414,9 +420,6 @@ object CollageRenderer {
         val n = items.size
         val rows = max(1, (n + c - 1) / c)
 
-        // 每张照片的宽高比（宽/高），已按 EXIF 转正
-        val aspects = items.map { it.aspect.coerceAtLeast(0.01f) }
-
         // 页宽 = 内容宽 + 两条页边距；缝与边距都按页宽比例，闭式解出
         //   pageW = contentW + 2*margin，margin = gap*MULT，gap = GAP_RATIO*pageW
         fun pageWidthFor(contentW: Float) =
@@ -464,14 +467,14 @@ object CollageRenderer {
 
         // 先用原生尺寸估总像素，超预算求整体缩放比（迭代收敛：页眉页脚不随格宽缩放）
         var scale = 1f
-        repeat(6) {
+        for (pass in 1..6) {
             val pw = pageWidthFor(contentWBase * scale)
             val rl = computeRows(scale)
             val ph = estimatePageHFromRows(pw, tpl, settings, rl)
             val total = pw.toDouble() * ph
-            if (total <= maxPixels) return@repeat
+            if (total <= maxPixels) break
             val next = scale * sqrt(maxPixels.toDouble() / total).toFloat() * 0.98f
-            if (next >= scale) return@repeat
+            if (next >= scale) break
             scale = next.coerceAtLeast(0.05f)
         }
 

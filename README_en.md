@@ -9,23 +9,32 @@
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
-  <a href="https://zy8270.github.io/download">Official download page</a>
+  <a href="https://engcamera.vgcad.com/download">Official download page</a>
   ·
   <a href="README.md">🇨🇳 中文说明</a>
 </p>
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.67 · 363** · 2026-12-15 · [engCamera-v0.6.67-363.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.67/engCamera-v0.6.67-363.apk) · [User guide in Chinese](https://zy8270.github.io/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.68 · 365** · 2026-12-15 · [engCamera-v0.6.68-365.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.68/engCamera-v0.6.68-365.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.67
+## Using v0.6.68
 
-**Move your favorite templates to the first row.** Arrange built-in and imported templates together. All projects share the same order, and the app remembers it across restarts.
+**Need a site report and the original camera shots?** Take two photos and add two more from the gallery. Open **Collage template**, choose a layout and turn on **Keep camera originals**. When you create the collage, you get one report and the two unwatermarked camera photos. The app skips gallery imports.
 
-**Picked the wrong project before taking a photo?** Switch projects on the review screen. Both the preview and the saved photo use the new project's watermark, and your arrows, brush strokes and text stay in place.
+| Pick a template and columns | Check the complete page | Reorder or remove photos |
+|---|---|---|
+| ![Client visit with two columns and two originals to save](screenshots/拼图模板设置.png) | ![Four photos in a two-column inspection report](screenshots/连拍预览.png) | ![The two photos on the right have Gallery badges](screenshots/拼图排序.png) |
+
+These screens show the new layout with demo photos. [Illustrated collage guide in Chinese](https://engcamera.vgcad.com/wiki/collage)
+
+### Common tasks
 
 | Task | Where to start |
 |---|---|
+| Check the collage | Tap the bottom-left thumbnail to open **Preview**. In **Template**, tap the preview and then **2×** to inspect details. |
+| Change the order | Select **Reorder & delete**. Hold and drag a photo, or tap its trash icon and confirm removal. |
+| Keep only the collage | Leave **Keep camera originals** off in the collage settings. The camera’s regular originals setting is independent. |
 | Reorder watermark templates | Tap the preview at the top of the watermark editor. Hold a card and drag it across rows. Pause at the top or bottom edge to scroll automatically. Release to save the order. |
 | Delete an imported template | Tap the trash icon in the upper-right corner of the card and confirm deletion. |
 | Change the project after taking a photo | Turn on **Settings → Review after capture**. After taking a photo, tap the **Projects** icon to the left of the annotation tools. Select a project, check the watermark and tap **Save photo**. |
@@ -57,7 +66,7 @@ The scanner now runs in [CatScan](https://github.com/diulilaomu/CatScan). This v
 2. After verification, if **Allow installation** appears, tap it, grant permission in Android and return to the app. Tap **Install CatScan** and confirm in the system prompt.
 3. Under **Settings → Plugins**, turn on the switch next to **CatScan · QR scanner**. Aim at a code in Photo mode. Tap the bubble above the camera controls to copy the full result.
 
-Downloads and update checks need internet access. Recognition runs on the device and leaves no entry in CatScan's collection history. Turning scanning off keeps CatScan and its data on your phone. See the [scanner guide in Chinese](https://zy8270.github.io/wiki/qr-scanner).
+Downloads and update checks need internet access. Recognition runs on the device and leaves no entry in CatScan's collection history. Turning scanning off keeps CatScan and its data on your phone. See the [scanner guide in Chinese](https://engcamera.vgcad.com/wiki/qr-scanner).
 
 ## Screenshots
 
@@ -65,19 +74,15 @@ Downloads and update checks need internet access. Recognition runs on the device
 |---|---|---|
 | ![Main](screenshots/主界面.png) | ![Editor](screenshots/水印编辑器.png) | ![Annotate](screenshots/照片标注.png) |
 
-| Burst collage (live minimap) | Burst review · drag to reorder | Collage template settings |
+| Burst collage | Watermark gallery photos | Settings drawer |
 |---|---|---|
-| ![Collage mode](screenshots/连拍拼图.png) | ![Burst review](screenshots/连拍预览.png) | ![Collage template](screenshots/拼图模板设置.png) |
-
-| Collage output (red-header template) | Watermark gallery photos | Settings drawer |
-|---|---|---|
-| ![Collage output](screenshots/拼图成品.png) | ![Add watermark](screenshots/编辑添加水印.png) | ![Settings](screenshots/设置.png) |
+| ![Collage mode](screenshots/连拍拼图.png) | ![Add watermark](screenshots/编辑添加水印.png) | ![Settings](screenshots/设置.png) |
 
 | Project groups | Template picker |
 |---|---|
 | ![Groups](screenshots/工程组.png) | ![Template picker](screenshots/模板选择器.png) |
 
-*These emulator screenshots illustrate earlier layouts. See the [user guide in Chinese](https://zy8270.github.io/wiki/start) for the updated Settings, Projects and photo confirmation screens.*
+*Some screenshots in this section show earlier versions. The new collage screens appear at the top of this page. See the [user guide in Chinese](https://engcamera.vgcad.com/wiki/start) for other controls.*
 
 ## Features
 
@@ -106,14 +111,13 @@ Downloads and update checks need internet access. Recognition runs on the device
 
 ### Burst collage
 
-- **Entry**: the collage icon at the right of the bottom bar (where the quality picker used to be — quality moved into the settings drawer). Tapping it enters burst-collage mode and the top title switches to "Burst collage"
-- **Burst capture + gallery mixing** (v0.6.32): shots go to a cache first, **not** to the gallery, and each one burns the watermark frozen at its own shutter moment (template / style / text / time & location all frozen — editing the watermark mid-burst only affects later shots). The ⊕ button in the middle of the capsule above the shutter opens the **system photo picker for multi-select**, so gallery photos can be mixed in with bursts — shoot, add and stitch in any order. **Gallery photos are never watermarked** (whatever is in the gallery is what lands in the collage); such cells carry a small "Gallery" tag in the corner
-- **Minimap**: a live grid of "columns × rows" in the middle of the viewfinder; captured cells turn yellow, pending cells stay transparent, and templates with a header get a red strip on top
-- **Templates**: six built in, in two layout families. **Document style** (No template / Client visit / Work report): native-size side-by-side with zero white edges; the latter two are red-header document styles (solid red title band, thick+thin rules, info rows, notes, signature line). **3:4 grid style** (Mark · Work / Today · Client / Today · Work): fixed 3:4 portrait cells with photos fitted inside and the leftover space filled — portrait shots fill the cell, landscape shots fit the width and leave light-grey (`#F0F0F0`) or **blurred clean-original** bands above and below (Mark · Work). Headers are respectively a centered bold title with blue double rules, a centered serif title with date and a thin red rule, and an ornamental document frame with **bezier-curved shoulders** plus tracked serif title. Template and column count (1–4, default 1) are **remembered** for next time
-- **Configurable fields**: templates have their own title and field inputs — visit/report date and location (auto-filled from shot time and GPS) on by default; client, visitor, signature, department, reporter and notes off by default, each toggleable
-- **Burst review**: the bottom-left button (thumbnail background with an outlined "N photos" label centered on top) opens the review panel — a grid matching the column count, a trash icon per cell, **long-press drag to reorder** (the dragged cell lifts and follows your finger while the others spring out of the way; single column dodges vertically), and Template / Back / Save buttons at the bottom. A "Long-press to reorder" hint sits under the title, and "Apply current watermark" at the top-right overwrites every burst photo's frozen watermark at once (gallery imports are skipped)
-- **Saving**: full-resolution composite — every photo keeps its **native size with no scaling and no cropping**; photos sit side by side with equal white gaps. JPEG q98, encoded exactly once. If the total exceeds the memory budget the whole page is scaled down proportionally and the actual output size is reported. A **ring progress + percentage + cancel button** is shown while compositing; cancelling keeps the burst cache so you can retry
-- **Confirmation on destructive actions**: exiting collage mode, generating, applying the watermark and deleting a shot all ask first
+1. **Add photos.** Tap the grid icon at the right of the camera toolbar. Take photos or tap ⊕ to select several gallery images. Filled cells turn yellow in the viewfinder grid. Each camera shot keeps the watermark settings from the moment of capture. Gallery images retain their existing content.
+2. **Pick a layout.** Open **Collage template** and tap 1–4 columns. The default is one. **No template**, **Client visit** and **Work report** follow photo proportions. The last two have red headers. **Mark · Work** uses 3:4 cells with blurred backgrounds. **Today · Client** and **Today · Work** fill spare space with light gray.
+3. **Review the details.** Check the fields you need and enter any notes. Clearing the title restores the template default. Four sample images let you compare templates until you add your first photo. Samples are never saved. Tap the preview to enlarge it, use **2×** for details and scroll down long pages. Automatic verification codes use placeholders until export.
+4. **Check the page.** Tap the bottom-left thumbnail for **Preview**. Switch to **Reorder & delete** to drag photos or remove them. Check automatic dates and locations after changing the first photo. **Apply current watermark** only changes camera shots. Images marked **Gallery** keep their original appearance.
+5. **Save.** **Keep camera originals** is off by default. The app remembers your choice, and you can turn it on after taking the photos. Tap **Save collage** or ✓, review the count and tap **Create**. Cancel an export to retry. Discarding the session clears the temporary shots.
+
+When enabled, the app copies the remaining camera JPEGs to the collage folder in their final order. Filenames end in `_original_001.jpg`, `_original_002.jpg` and so on. The files keep their EXIF data without extra watermarks or recompression. A gallery-only collage creates one file.
 
 ### Watermark
 

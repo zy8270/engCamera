@@ -81,6 +81,7 @@ data class CollageFieldDef(
 /**
  * 拼图设置（DataStore 持久化，下次进拼图模式沿用——用户需求）。
  *
+ * @param keepCameraOriginals 生成时额外保留本次拼图内的拍照原图，独立于普通拍照开关
  * @param columns 拼图列数 1~4（默认 1）
  * @param templateId 当前模板 id（默认无模板）
  * @param titles 各模板的大标题（key=模板 id），未设置时回落模板默认标题
@@ -94,8 +95,13 @@ data class CollageSettings(
     val titles: Map<String, String> = emptyMap(),
     val fieldValues: Map<String, String> = emptyMap(),
     val fieldEnabled: Map<String, Boolean> = emptyMap(),
+    val keepCameraOriginals: Boolean = false,
 ) {
     val template: CollageTemplate get() = CollageTemplate.fromId(templateId)
+
+    /** 生成确认和实际写入使用相同的来源判断，按最终顺序处理。 */
+    fun originalsFor(items: List<CollageItem>): List<CollageItem> =
+        if (keepCameraOriginals) items.filterNot { it.fromGallery } else emptyList()
 
     /** 当前模板的大标题（未设置则回落模板默认） */
     fun titleOf(tpl: CollageTemplate = template): String =

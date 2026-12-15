@@ -10,7 +10,10 @@ import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
+import com.engcamera.data.CollageItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
@@ -70,14 +73,75 @@ object MediaSaver {
         projectName: String? = null,
         quality: Int = 95,
     ): Uri = withContext(Dispatchers.IO) {
-        if (treeUri != null) {
-            return@withContext saveToTree(context, treeUri, "image/jpeg", takenAtMs, projectName) { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        val filename = timeStampName(if (treeUri == null) "jpg" else "jpeg", projectName)
+        writeJpeg(context, treeUri, filename, takenAtMs) { out ->
+            check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) { I18n.t("无法写入照片") }
+        }
+    }
+
+    /**
+     * 不解码、不二次压缩原图，保留拍照 JPEG 及 EXIF。原图先写，合成图最后写。
+     * 仅登记本批新建的 Uri，取消或失败时尝试撤回，保留连拍缓存供重试。
+     */
+    internal suspend fun saveCollage(
+        context: Context,
+        page: Bitmap,
+        originals: List<CollageItem>,
+        treeUri: Uri?,
+        projectName: String?,
+        onOriginal: (Int) -> Unit,
+    ) {
+        val created = mutableListOf<Uri>()
+        val record: (Uri) -> Unit = { created.add(it) }
+        try {
+            withContext(Dispatchers.IO) {
+                val name = timeStampName(if (treeUri == null) "jpg" else "jpeg", projectName)
+                originals.forEachIndexed { index, item ->
+                    ensureActive()
+                    check(!item.fromGallery)
+                    onOriginal(index + 1)
+                    val suffix = (index + 1).toString().padStart(3, '0')
+                    val originalName = name.substringBeforeLast('.') + "_original_$suffix.jpg"
+                    val captured = item.file.lastModified().takeIf { it > 0 }
+                    writeJpeg(context, treeUri, originalName, captured, record, waitForScan = false) { out ->
+                        val bytes = item.file.inputStream().use { it.copyTo(out) }
+                        check(bytes > 0 && bytes == item.file.length()) { I18n.t("无法写入照片") }
+                    }
+                }
+                ensureActive()
+                writeJpeg(context, treeUri, name, System.currentTimeMillis(), record) { out ->
+                    check(page.compress(Bitmap.CompressFormat.JPEG, 98, out)) { I18n.t("无法写入照片") }
+                }
+                ensureActive()
             }
+        } catch (failure: Throwable) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                created.asReversed().forEach { uri ->
+                    runCatching {
+                        if (treeUri == null) context.contentResolver.delete(uri, null, null)
+                        else DocumentsContract.deleteDocument(context.contentResolver, uri)
+                    }.onFailure { failure.addSuppressed(it) }
+                }
+            }
+            throw failure
+        }
+    }
+
+    private suspend fun writeJpeg(
+        context: Context,
+        treeUri: Uri?,
+        name: String,
+        takenAtMs: Long?,
+        onCreated: (Uri) -> Unit = {},
+        waitForScan: Boolean = true,
+        write: (java.io.OutputStream) -> Unit,
+    ): Uri {
+        if (treeUri != null) {
+            return saveToTree(context, treeUri, "image/jpeg", takenAtMs, name, onCreated, waitForScan, write)
         }
         val resolver = context.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, timeStampName("jpg", projectName))
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
             takenAtMs?.let { put(MediaStore.MediaColumns.DATE_TAKEN, it) }
             if (Build.VERSION.SDK_INT >= 29) {
@@ -87,14 +151,13 @@ object MediaSaver {
         }
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             ?: error(I18n.t("MediaStore 插入失败"))
-        resolver.openOutputStream(uri)?.use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-        } ?: error(I18n.t("无法写入照片"))
+        onCreated(uri)
+        resolver.openOutputStream(uri)?.use(write) ?: error(I18n.t("无法写入照片"))
         if (Build.VERSION.SDK_INT >= 29) {
             val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-            resolver.update(uri, done, null, null)
+            check(resolver.update(uri, done, null, null) > 0) { I18n.t("无法写入照片") }
         }
-        uri
+        return uri
     }
 
     /** 把缓存中的录像文件转存进 MediaStore，返回 Uri。takenAtMs 同 saveBitmap */
@@ -106,7 +169,7 @@ object MediaSaver {
         projectName: String? = null,
     ): Uri = withContext(Dispatchers.IO) {
         if (treeUri != null) {
-            val doc = saveToTree(context, treeUri, "video/mp4", takenAtMs, projectName) { out ->
+            val doc = saveToTree(context, treeUri, "video/mp4", takenAtMs, timeStampName("mp4", projectName)) { out ->
                 src.inputStream().use { it.copyTo(out) }
             }
             src.delete()
@@ -142,7 +205,9 @@ object MediaSaver {
         treeUri: Uri,
         mime: String,
         takenAtMs: Long?,
-        projectName: String?,
+        name: String,
+        onCreated: (Uri) -> Unit = {},
+        waitForScan: Boolean = true,
         write: (java.io.OutputStream) -> Unit,
     ): Uri = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
@@ -150,12 +215,17 @@ object MediaSaver {
             treeUri,
             DocumentsContract.getTreeDocumentId(treeUri),
         )
-        val doc = DocumentsContract.createDocument(resolver, treeDoc, mime, timeStampName(mime.substringAfterLast('/'), projectName))
+        val doc = DocumentsContract.createDocument(resolver, treeDoc, mime, name)
             ?: error(I18n.t("无法在所选目录创建文件"))
+        onCreated(doc)
         resolver.openOutputStream(doc)?.use { out -> write(out) } ?: error(I18n.t("无法写入所选目录"))
         // 等媒体扫描完成拿到 MediaStore Uri（缩略图/相册立即可见）；3 秒超时回退 document uri
-        val mediaUri = withTimeoutOrNull(3000) {
-            suspendCancellableCoroutine { cont ->
+        val mediaUri: Uri? = if (!waitForScan) {
+            // 原图批量写入时不逐张等待媒体扫描。
+            MediaScannerConnection.scanFile(context, arrayOf(doc.toString()), arrayOf(mime), null)
+            null
+        } else withTimeoutOrNull(3000) {
+            suspendCancellableCoroutine<Uri?> { cont ->
                 MediaScannerConnection.scanFile(context, arrayOf(doc.toString()), arrayOf(mime)) { _, u ->
                     if (cont.isActive) cont.resume(u)
                 }

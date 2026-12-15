@@ -1405,10 +1405,14 @@ fun CameraScreen(
             )
 
             // ---------- 拼图（v0.6.19，用户需求 2026-11-09） ----------
-            // 模板设置弹窗
-            if (showCollageSettings) {
+            // 设置弹窗与底层预览共用照片缓存。生成时释放对缩略图的引用，给成片画布让出内存。
+            val collageSource = if ((ui.collagePreviewOpen || showCollageSettings) && !ui.collageSaving) {
+                rememberCollageSource(ui.collageItems, effective)
+            } else null
+            if (showCollageSettings && collageSource != null) {
                 CollageSettingsDialog(
                     settings = collageSettings,
+                    source = collageSource,
                     onDismiss = { showCollageSettings = false },
                     onChange = { vm.setCollageSettings(it) },
                 )
@@ -1441,11 +1445,16 @@ fun CameraScreen(
                     onDismissRequest = { confirmSaveCollage = false },
                     title = { Text(I18n.t("生成拼图？")) },
                     text = {
-                        Text(
-                            I18n.t("将把 {n} 张照片按 {c} 列拼接成一张，保存到相册。")
-                                .replace("{n}", "${ui.collageItems.size}")
-                                .replace("{c}", "${collageSettings.columns}"),
-                        )
+                        val count = collageSettings.originalsFor(ui.collageItems).size
+                        val summary = I18n.t("将把 {n} 张照片按 {c} 列拼接成一张，保存到相册。")
+                            .replace("{n}", "${ui.collageItems.size}")
+                            .replace("{c}", "${collageSettings.columns}")
+                        val extra = when {
+                            count > 0 -> I18n.t("另存 {n} 张拍照原图（无水印）。").replace("{n}", "$count")
+                            collageSettings.keepCameraOriginals -> I18n.t("本次全来自相册，不重复保存")
+                            else -> ""
+                        }
+                        Text(if (extra.isEmpty()) summary else "$summary\n$extra")
                     },
                     confirmButton = {
                         TextButton(onClick = {
@@ -1477,12 +1486,10 @@ fun CameraScreen(
                 )
             }
             // 连拍预览覆盖层（打开期间相机已由 previewIdle 暂停）
-            if (ui.collagePreviewOpen) {
+            if (ui.collagePreviewOpen && collageSource != null) {
                 CollagePreviewOverlay(
-                    items = ui.collageItems,
-                    columns = collageSettings.columns,
-                    saving = ui.collageSaving,
-                    progress = ui.collageProgress,
+                    source = collageSource,
+                    settings = collageSettings,
                     onClose = { vm.setCollagePreviewOpen(false) },
                     onDelete = { id -> vm.deleteCollageItem(id) },
                     onMove = { from, to -> vm.moveCollageItem(from, to) },

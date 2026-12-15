@@ -905,7 +905,8 @@ class WatermarkRepository(private val context: Context) {
         val normalized = settings.copy(columns = settings.columns.coerceIn(1, 4))
         _collage.value = normalized
         scope.launch {
-            context.appDataStore.edit { it[collageKey] = json.encodeToString(normalized) }
+            // 快速切模板、输入文字时，较早发起的协程可能较晚拿到写锁。
+            context.appDataStore.edit { it[collageKey] = json.encodeToString(_collage.value) }
         }
     }
 
