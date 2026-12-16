@@ -7,6 +7,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,9 +32,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
+import com.engcamera.ui.ValueSliderRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -96,14 +102,14 @@ internal fun HighlightFieldDialog(
     val maxScale = FieldHighlight.maxScale(style)
 
     EditorDialog(
+        compact = true,
         onDismissRequest = onDismiss,
         title = {
-            Column {
-                Text(I18n.t("字段高亮"))
-                Text(
-                    I18n.t("只作用于「{l}」这一行").replace("{l}", I18n.t(fieldLabel)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            FieldHeader(I18n.t("字段高亮"), I18n.t(fieldLabel)) {
+                Switch(
+                    checked = enabled, enabled = supported,
+                    onCheckedChange = { on -> onChange(on, currentPreset, scale, glow, color, true) },
+                    modifier = Modifier.semantics { contentDescription = I18n.t("启用高亮") },
                 )
             }
         },
@@ -131,31 +137,9 @@ internal fun HighlightFieldDialog(
                         glow = glow,
                         color = color,
                     )
-                    HorizontalDivider()
                 }
-                // ---------- 顶部开关 ----------
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(I18n.t("启用高亮"), fontWeight = FontWeight.Medium)
-                        Text(
-                            I18n.t("在模板原有字号、字色上加强，让这一行更醒目"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = enabled,
-                        onCheckedChange = { on ->
-                            onChange(on, currentPreset, scale, glow, color, true)
-                        },
-                    )
-                }
-                Disclosure(enabled) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        HorizontalDivider()
+                Disclosure(enabled && supported) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         // ---------- 预设可视化 ----------
                         Text(
                             I18n.t("高亮预设"),
@@ -181,12 +165,6 @@ internal fun HighlightFieldDialog(
                                 )
                             }
                         }
-                        // ---------- 字体选项 ----------
-                        Text(
-                            I18n.t("字体选项"),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
                         HighlightSliderRow(
                             label = I18n.t("字号"),
                             value = effectiveScale,
@@ -330,29 +308,11 @@ private fun HighlightSliderRow(
     // 拖动期间用本地值：onValueChangeFinished 触发时父级可能还没重组，
     // 直接读外部 value 会把刚拖到的位置又写回预设默认
     var local by remember(value) { mutableFloatStateOf(value) }
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(label, style = MaterialTheme.typography.bodySmall)
-            Text(
-                "${(local * 100).toInt()}%",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Slider(
-            value = local.coerceIn(range.start, range.endInclusive),
-            onValueChange = {
-                local = it
-                onChange(it)
-            },
-            onValueChangeFinished = { onFinished(local) },
-            valueRange = range,
-            modifier = Modifier.height(32.dp),
-        )
-    }
+    ValueSliderRow(
+        label, "${(local * 100).roundToInt()}%", local, range,
+        onValueChange = { local = it; onChange(it) },
+        onValueChangeFinished = { onFinished(local) },
+    )
 }
 
 /** 发光颜色：0 = 跟随预设，其余为自定义色 */
@@ -371,40 +331,28 @@ private fun HighlightColorRow(
         0xFF62E08AL to I18n.t("绿"),
         0xFFFF5C6CL to I18n.t("红"),
     )
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        colors.forEach { (argb, label) ->
-            val isSelected = selected == argb
-            Box(
-                Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (argb == 0L) MaterialTheme.colorScheme.surfaceVariant
-                        else Color(argb),
-                    )
-                    .border(
-                        width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                        },
-                        shape = CircleShape,
-                    )
-                    .clickable { onSelect(argb) }
-                    .padding(2.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (argb == 0L) {
-                    Text(
-                        label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth >= 304.dp) 8 else 4
+        Column {
+            colors.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth()) {
+                    row.forEach { (argb, label) ->
+                        val active = selected == argb
+                        val palette = MaterialTheme.colorScheme
+                        Box(Modifier.weight(1f).height(48.dp).semantics { contentDescription = label }
+                            .selectable(active, role = Role.RadioButton) { onSelect(argb) },
+                            contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(32.dp).clip(CircleShape)
+                                .background(if (argb == 0L) palette.surfaceVariant else Color(argb))
+                                .border(if (active) 2.dp else 1.dp,
+                                    if (active) palette.primary else palette.outline.copy(alpha = .5f), CircleShape),
+                                contentAlignment = Alignment.Center) {
+                                if (argb == 0L) {
+                                    Icon(Icons.Default.Refresh, null, Modifier.size(16.dp), tint = palette.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -441,7 +389,7 @@ private fun HighlightLivePreview(
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
-            .height(150.dp)
+            .height(132.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(
                 // 模拟照片底色：深色取景器，发光/渐变在上面最容易看出效果

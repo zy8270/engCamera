@@ -15,7 +15,7 @@ import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
-import com.engcamera.data.AddressParts
+import com.engcamera.data.LocationLines
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.FieldType
 import com.engcamera.data.NavigationStamp
@@ -26,7 +26,8 @@ import com.engcamera.data.WatermarkState
 import com.engcamera.data.WatermarkStyle
 import com.engcamera.data.WatermarkTemplates
 import com.engcamera.data.locationText
-import com.engcamera.data.stripLatLng
+import com.engcamera.data.locationLines
+import com.engcamera.i18n.I18n
 import com.engcamera.data.localizeDynamicPlaceholder
 import com.engcamera.data.weatherEmojiPrefix
 import kotlin.math.max
@@ -145,6 +146,47 @@ object WatermarkRenderer {
         }
     }
 
+    /** 这里拆的是本次排版用的行，工程中的位置仍然是一个字段。 */
+    private data class BodyLine(val field: WatermarkField, val value: String, val coordinate: Boolean = false) {
+        val label: String get() = if (coordinate) I18n.t("经纬度") else I18n.t(this.field.label)
+        val full: String get() = if (label.isBlank()) value else "$label：$value"
+    }
+
+    private fun WatermarkField.bodyLines(dynamic: DynamicValues, style: WatermarkStyle): List<BodyLine> {
+        if (type != FieldType.LOCATION) return listOf(BodyLine(this, displayText(this, dynamic, style)))
+        val loc = locationLines(dynamic, style)
+        return buildList {
+            if (loc.address.isNotBlank()) add(BodyLine(this@bodyLines, loc.address))
+            loc.coordinates?.let { add(BodyLine(this@bodyLines, it, coordinate = true)) }
+        }
+    }
+
+    /** 只在坐标行宽度不足时收紧字宽，保留用户选择的全部数字，地址照常换行。 */
+    private fun fitCoordinate(text: String, paint: TextPaint, width: Int): TextPaint {
+        val scale = (width - 2).coerceAtLeast(1) * .985f / paint.measureText(text).coerceAtLeast(1f)
+        if (scale >= 1f) return paint
+        return TextPaint(paint).apply { textScaleX *= scale }
+    }
+
+    private fun locationLayout(
+        loc: LocationLines, paint: TextPaint, width: Int, lineSpacingExtra: Float = 0f,
+    ): StaticLayout {
+        val text = android.text.SpannableStringBuilder(loc.text)
+        loc.coordinates?.let { value ->
+            fitSpan(text, text.length - value.length, text.length, paint, width)
+        }
+        return newLayout(text, paint, width, lineSpacingExtra = lineSpacingExtra)
+    }
+
+    private fun fitSpan(
+        text: android.text.SpannableStringBuilder, start: Int, end: Int, paint: TextPaint, width: Int,
+    ) {
+        val wanted = Layout.getDesiredWidth(text, start, end, paint).coerceAtLeast(1f)
+        val ratio = (width - 2).coerceAtLeast(1) * .985f / wanted
+        if (ratio < 1f) text.setSpan(android.text.style.ScaleXSpan(ratio), start, end,
+            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+
     private data class Texts(
         val title: StaticLayout?,
         val rows: List<StaticLayout>,
@@ -195,16 +237,13 @@ object WatermarkRenderer {
                     maxLines = titleMaxLines,
                 )
             }
-        val rows = enabled.filter { !it.isTitle }.map { f ->
-            // 字段标签随界面语言（显示点翻译，存量数据不动；自定义标签词典未命中回退原文）
-            val labelTxt = if (f.label.isBlank()) "" else com.engcamera.i18n.I18n.t(f.label)
-            val text = if (labelTxt.isBlank()) displayText(f, dynamic, style) else "$labelTxt：${displayText(f, dynamic, style)}"
-            // 字段高亮（v0.6.66）：只有高亮字段换一套画笔，其余行仍用共享的 bodyPaint
-            val rowPaint = FieldHighlight.paint(bodyPaint, f, style, width.toFloat(), text)
-            newLayout(text, rowPaint, textWidth)
+        val lines = enabled.filterNot { it.isTitle }.flatMap { it.bodyLines(dynamic, style) }
+        val rows = lines.map { line ->
+            val text = line.full
+            val paint = FieldHighlight.paint(bodyPaint, line.field, style, width.toFloat(), text)
+            newLayout(text, if (line.coordinate) fitCoordinate(text, paint, textWidth) else paint, textWidth)
         }
-        val rowHighlighted = enabled.filter { !it.isTitle }
-            .map { it.highlight && FieldHighlight.isSupported(style) }
+        val rowHighlighted = lines.map { it.field.highlight && FieldHighlight.isSupported(style) }
         return Texts(title, rows, titlePaint, bodyPaint, pad, blockWidth, corner, rowHighlighted)
     }
 
@@ -430,18 +469,18 @@ object WatermarkRenderer {
         }
         val enabled = state.fields.filter { it.enabled }
         if (enabled.isEmpty()) return emptyBlock()
-        // 字段高亮（v0.6.66）：本布局把全部字段拼成一行，按行换画笔做不到，
-        // 改用字符 span 只给高亮字段那一段加粗/放大/发光
-        val text = android.text.SpannableStringBuilder().apply {
-            enabled.forEachIndexed { i, f ->
-                if (i > 0) append("  ·  ")
-                val v = displayText(f, dynamic, style)
-                val seg = if (f.label.isBlank()) v else "${f.label} $v"
+        val lines = enabled.flatMap { it.bodyLines(dynamic, style) }
+        if (lines.isEmpty()) return emptyBlock()
+        // 横排字段仍然用中点连接。坐标前后强制换行，胶囊圆角收窄排版时重新计算字宽。
+        fun content(available: Int) = android.text.SpannableStringBuilder().apply {
+            lines.forEachIndexed { i, line ->
+                if (i > 0) append(if (line.coordinate || lines[i - 1].coordinate) "\n" else "  ·  ")
                 val start = length
-                append(seg)
-                FieldHighlight.spans(f, style, width.toFloat()).forEach { span ->
+                append(if (line.label.isBlank()) line.value else "${line.label} ${line.value}")
+                FieldHighlight.spans(line.field, style, width.toFloat()).forEach { span ->
                     setSpan(span, start, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
+                if (line.coordinate) fitSpan(this, start, length, paint, available)
             }
         }
         val padH = width * style.paddingRatio
@@ -452,7 +491,7 @@ object WatermarkRenderer {
         // 换行不出界），几何随换行结果重算，最多迭代 3 轮防极端抖动
         val baseTextWidth = (blockWidth - padH * 2).toInt().coerceAtLeast(1)
         var measured = baseTextWidth
-        var layout = newLayout(text, paint, measured)
+        var layout = newLayout(content(measured), paint, measured)
         var padV = 0f
         var blockHeight = 1
         // 圆角可调：cornerRatio 0..0.5，0.5=胶囊（原样式）
@@ -477,7 +516,7 @@ object WatermarkRenderer {
             val avail = (baseTextWidth - worst * 2).toInt().coerceAtLeast(1)
             if (maxLineW <= avail || ++iter >= 3) break
             measured = avail
-            layout = newLayout(text, paint, measured)
+            layout = newLayout(content(measured), paint, measured)
         }
         val bitmap = Bitmap.createBitmap(blockWidth, blockHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -678,26 +717,6 @@ object WatermarkRenderer {
         return true
     }
 
-    /** 位置文本（"地址 (21.148223, 110.317905)" 或纯坐标）→ "21.148223°N,110.317905°E"；无坐标 null */
-    private fun coordsText(location: String): String? {
-        val m = Regex("([+-]?\\d+(?:\\.\\d+)?)\\s*,\\s*([+-]?\\d+(?:\\.\\d+)?)").find(location)
-            ?: return null
-        val latS = m.groupValues[1]
-        val lngS = m.groupValues[2]
-        val lat = latS.toFloatOrNull() ?: return null
-        val lng = lngS.toFloatOrNull() ?: return null
-        // 误命中防御：地址里普通数字对（无小数且数值小）不算坐标
-        fun plausible(s: String, v: Float) = s.contains('.') || kotlin.math.abs(v) >= 10f
-        if (!plausible(latS, lat) || !plausible(lngS, lng)) return null
-        if (kotlin.math.abs(lat) > 90f || kotlin.math.abs(lng) > 180f) return null
-        val ns = if (lat >= 0f) "N" else "S"
-        val ew = if (lng >= 0f) "E" else "W"
-        return String.format(
-            java.util.Locale.US, "%.6f°%s,%.6f°%s",
-            kotlin.math.abs(lat), ns, kotlin.math.abs(lng), ew,
-        )
-    }
-
     /** 白字投影（无底色布局在亮背景上要保持可读） */
     private fun TextPaint.textShadow(w: Float, alpha: Int = 0x99) {
         setShadowLayer(w * 0.008f, w * 0.002f, w * 0.002f, (alpha shl 24) or 0x000000)
@@ -754,6 +773,20 @@ object WatermarkRenderer {
         )
     }
 
+    private fun cardLine(
+        line: BodyLine, bodyPaint: TextPaint, style: WatermarkStyle, w: Float, valueW: Int, naturalW: Int,
+    ): LRow {
+        val label = line.label
+        val base = FieldHighlight.paint(bodyPaint, line.field, style, w, line.value)
+        val paint = if (line.coordinate) fitCoordinate(line.value, base, valueW) else base
+        val value = newLayout(line.value, paint, valueW)
+        val natural = if (label.isNotBlank() && !isCjkLabel(label)) {
+            val text = line.full
+            newLayout(text, if (line.coordinate) fitCoordinate(text, base, naturalW) else base, naturalW)
+        } else null
+        return LRow(label, value, natural)
+    }
+
     /** 今日·工程：蓝标题条（左圆点+居中标题）+ 半透明浅色正文、深色文字、标签两端对齐 */
     private fun renderTodayCard(state: WatermarkState, canvasWidth: Int, dynamic: DynamicValues): Block {
         val style = state.style
@@ -795,16 +828,8 @@ object WatermarkRenderer {
         val valueX = padL + labelCell + colonW
         val valueW = (blockW - valueX - padR).toInt().coerceAtLeast(1)
         val naturalW = (blockW - padL - padR).toInt().coerceAtLeast(1)
-        val rows = enabled.filter { !it.isTitle }.map { f ->
-            val labelTxt = if (f.label.isBlank()) "" else com.engcamera.i18n.I18n.t(f.label)
-            val disp = displayText(f, dynamic, style)
-            // 字段高亮（v0.6.66）：值行换高亮画笔；标签列保持模板原样
-            val rowPaint = FieldHighlight.paint(bodyPaint, f, style, w, disp)
-            val value = newLayout(disp, rowPaint, valueW)
-            val natural = if (labelTxt.isNotEmpty() && !isCjkLabel(labelTxt)) {
-                newLayout("${labelTxt}：${disp}", rowPaint, naturalW)
-            } else null
-            LRow(labelTxt, value, natural)
+        val rows = enabled.filterNot { it.isTitle }.flatMap { it.bodyLines(dynamic, style) }.map {
+            cardLine(it, bodyPaint, style, w, valueW, naturalW)
         }
         if (title == null && rows.isEmpty()) {
             if (box > 0f && logo != null) return logoOnlyBlock(blockW, corner, box, logo, style.titleBgColor)
@@ -936,10 +961,11 @@ object WatermarkRenderer {
         val row1W = leftPad + timeW + gapTimeBar + (if (hasCol) barW + gapBarDate + colW else 0f)
         val row1H = maxOf(timeSpacing, colH)
         val locField = state.fields.firstOrNull { it.type == FieldType.LOCATION && it.enabled }
-        val addrText = locField?.let { displayText(it, dynamic, style) } ?: ""
+        val loc = locField?.locationLines(dynamic, style) ?: LocationLines("")
+        val addrText = loc.text
         val hasAddr = addrText.isNotBlank()
         // 地址宽度封顶 0.5W（过长换行，不撑爆画面）
-        val addrWanted = if (hasAddr) minOf(addrPaint.measureText(addrText), w * 0.5f - leftPad) else 0f
+        val addrWanted = if (hasAddr) minOf(addrText.lines().maxOf { addrPaint.measureText(it) } + 2f, w * 0.5f - leftPad) else 0f
         // 备注行：每个启用的备注字段一行「标签：值」，多条全展示（用户反馈 2026-10-31）；
         // 共享一条 左→右「透白→透明」横向渐变圆角底（不再上→下，且整体更透），值空整行隐藏
         val noteCapW = (w * 0.5f - leftPad).toInt().coerceAtLeast(1)
@@ -974,7 +1000,7 @@ object WatermarkRenderer {
         )
         val gapAddr = w * 0.02f
         val addrLayout = if (hasAddr) {
-            newLayout(addrText, addrPaint, (blockWContent - leftPad).toInt().coerceAtLeast(1))
+            locationLayout(loc, addrPaint, (blockWContent - leftPad).toInt().coerceAtLeast(1))
         } else {
             null
         }
@@ -1117,11 +1143,12 @@ object WatermarkRenderer {
         val gapBarText = w * 0.013f
         val textX = leftPad + barW + gapBarText
         val locField = state.fields.firstOrNull { it.type == FieldType.LOCATION && it.enabled }
-        val locText = locField?.let { displayText(it, dynamic, style) } ?: ""
+        val loc = locField?.locationLines(dynamic, style) ?: LocationLines("")
+        val locText = loc.text
         val locCapW = (w * 0.55f - textX).toInt().coerceAtLeast(1)
         val locLayout = if (locText.isNotBlank()) {
-            val wanted = minOf(groupPaint.measureText(locText).toInt() + 2, locCapW)
-            newLayout(locText, groupPaint, wanted)
+            val wanted = minOf(locText.lines().maxOf { groupPaint.measureText(it) }.toInt() + 2, locCapW)
+            locationLayout(loc, groupPaint, wanted)
         } else {
             null
         }
@@ -1405,18 +1432,10 @@ object WatermarkRenderer {
         val parts = timePartsOf(state, dynamic)
         // 时间：参考图是「2026.12.08 01:16」（点分日期 + 时分）；解析不出就退回原串
         val timeText = parts?.let { "${it.dateDot} ${it.hm}" } ?: timeRawOf(state, dynamic)
-        // 独立经纬度行使用同一地点，地址行剥掉手输值可能自带的坐标。
-        val locField = state.fields.firstOrNull { it.type == FieldType.LOCATION && it.enabled }
-        val locText = stripLatLng(locField?.locationText(dynamic, style, suppressCoords = true).orEmpty())
-        // 经纬度：独立一行（本模板的取证主体）。模板默认开启（TemplatePresets 里
-        // showLatLng=true），用户在「地址选项」里关掉「经纬度」这一层则整行不画——
-        // 这样那颗胶囊开关不是死的。结构化坐标优先，否则从位置文本里正则提取。
-        val coordsText = if (style.showLatLng) {
-            val selected = locField?.pickedAddress
-            if (selected != null) coordsRowText(selected) else coordsRowText(dynamic.addressParts) ?: coordsText(locText)
-        } else {
-            null
-        }
+        val location = state.fields.firstOrNull { it.type == FieldType.LOCATION && it.enabled }
+            ?.locationLines(dynamic, style)
+        val locText = location?.address.orEmpty()
+        val coordsText = location?.coordinates
         // 备注：取所有启用的 NOTE 字段（多条各占一行），空值整行隐藏
         // 宽上限 0.9w（超长自动换行，多行按 layout 高度累计）
 
@@ -1424,7 +1443,7 @@ object WatermarkRenderer {
         // 会整行缺字，所以按内容回退到 CJK 字体。行内**所有**字符都要有字形才用拉丁。
         fun hasLatinGlyphs(t: String) = t.all { c -> c.code < 0x7F || c == '°' || c == '·' }
         val timePaint = if (hasLatinGlyphs(timeText)) latinValuePaint else cjkValuePaint
-        val coordsPaint = if (coordsText == null || hasLatinGlyphs(coordsText)) latinValuePaint else cjkValuePaint
+        val coordBase = if (coordsText == null || hasLatinGlyphs(coordsText)) latinValuePaint else cjkValuePaint
 
         // ---- 行宽 ----
         // 注意：StaticLayout.width 是**排版约束宽**不是墨迹宽，块宽必须用 measureText 算，
@@ -1456,7 +1475,8 @@ object WatermarkRenderer {
         } else {
             null
         }
-        val coordsLayout = if (coordsText != null) valueLayout(coordsText, coordsPaint) else null
+        val coordsPaint = coordsText?.let { fitCoordinate(it, coordBase, locCapW) } ?: coordBase
+        val coordsLayout = coordsText?.let { valueLayout(it, coordsPaint, locCapW) }
         // 备注也受同一条宽度约束（超长自动折行，多行按 layout 高度累计）——
         // 用户要的是「一个拉杆管整个水印的宽度」，备注不能自己跑到画面更右边去
         val noteCapW = (wrapX - noteX).toInt().coerceAtLeast(1)
@@ -1557,7 +1577,7 @@ object WatermarkRenderer {
                 canvas.drawText(c0, labelX, baseline, labelPaint)
                 canvas.drawText(c1, labelX + labelCell - w2, baseline, labelPaint)
             } else {
-                canvas.drawText(label, labelX, baseline, labelPaint)
+                canvas.drawText(label, labelX, baseline, fitCoordinate(label, labelPaint, labelCell.toInt()))
             }
             // 冒号墨迹对齐到固定位置：参考图三行冒号在同一条竖线上，值起点也固定
             canvas.drawText(colonText, colonDrawX, baseline, labelPaint)
@@ -1572,28 +1592,12 @@ object WatermarkRenderer {
         }
 
         drawRow(com.engcamera.i18n.I18n.t("时间"), timeLayout, timePaint)
-        drawRow(com.engcamera.i18n.I18n.t("地点"), locLayout, cjkValuePaint)
+        if (locLayout != null) drawRow(I18n.t("地点"), locLayout, cjkValuePaint)
         if (coordsLayout != null) {
             drawRow(com.engcamera.i18n.I18n.t("经纬度"), coordsLayout, coordsPaint)
         }
 
         return Block(bitmap)
-    }
-
-    /**
-     * 「今日·打卡2」的经纬度行文本：`20.007022°N,110.301113°E`。
-     *
-     * 与 [coordsText] 的差别：结构化地址优先（精度就是 GPS 原值），
-     * 显示与否由 `style.showLatLng` 控制（模板默认开，见 TemplatePresets）。
-     */
-    private fun coordsRowText(p: AddressParts): String? {
-        if (!p.hasCoords()) return null
-        val ns = if (p.lat >= 0) "N" else "S"
-        val ew = if (p.lng >= 0) "E" else "W"
-        return String.format(
-            java.util.Locale.US, "%.6f°%s,%.6f°%s",
-            kotlin.math.abs(p.lat), ns, kotlin.math.abs(p.lng), ew,
-        )
     }
 
     /**
@@ -1679,40 +1683,8 @@ object WatermarkRenderer {
                     }
                 }
                 f.type == FieldType.CUSTOM && !lightBody -> entries += MEntry(null, noteBar = true)
-                else -> {
-                    val labelTxt = if (f.label.isBlank()) "" else com.engcamera.i18n.I18n.t(f.label)
-                    // 工程白：经纬度独立成行，地址文本恒不带括号段（开关只控制独立行显隐）
-                    val disp = if (lightBody && f.type == FieldType.LOCATION) {
-                        stripLatLng(f.locationText(dynamic, style, suppressCoords = true))
-                    } else {
-                        displayText(f, dynamic, style)
-                    }
-                    // 字段高亮（v0.6.66）：普通行（备注/自定义）换高亮画笔
-                    val rowPaint = FieldHighlight.paint(bodyPaint, f, style, w, disp)
-                    val value = newLayout(disp, rowPaint, valueW)
-                    val natural = if (labelTxt.isNotEmpty() && !isCjkLabel(labelTxt)) {
-                        newLayout("${labelTxt}：${disp}", rowPaint, naturalW)
-                    } else null
-                    entries += MEntry(LRow(labelTxt, value, natural))
-                    // 工程白：位置字段后追加经纬度行（「显示经纬度」开关开才加行，
-                    // 从位置文本提取坐标，无坐标不加行）
-                    if (lightBody && f.type == FieldType.LOCATION && style.showLatLng) {
-                        // 结构化地址优先（v0.6.21）：坐标就在 parts 里，不必从文本正则反解
-                        val c = when {
-                            f.pickedAddress != null -> coordsRowText(f.pickedAddress)
-                            f.value.isNotBlank() -> coordsText(f.value)
-                            else -> coordsRowText(dynamic.addressParts) ?: coordsText(dynamic.location)
-                        }
-                        c?.let { cc ->
-                            entries += MEntry(
-                                LRow(
-                                    com.engcamera.i18n.I18n.t("经纬度"),
-                                    newLayout(cc, bodyPaint, valueW),
-                                    null,
-                                ),
-                            )
-                        }
-                    }
+                else -> f.bodyLines(dynamic, style).forEach { line ->
+                    entries += MEntry(cardLine(line, bodyPaint, style, w, valueW, naturalW))
                 }
             }
         }
@@ -1903,7 +1875,13 @@ object WatermarkRenderer {
         }
         val locField = state.fields.firstOrNull { it.type == FieldType.LOCATION && it.enabled }
         val iconRows = buildList {
-            locField?.let { f -> iconRow(f, displayText(f, dynamic, style), false)?.let { add(it) } }
+            locField?.bodyLines(dynamic, style)?.forEach { line ->
+                if (line.coordinate) {
+                    val paint = fitCoordinate(line.value, addrPaint, addrMaxW)
+                    val wd = (paint.measureText(line.value).toInt() + 2).coerceIn(1, addrMaxW)
+                    add(Triple(newLayout(line.value, paint, wd), false, paint))
+                } else iconRow(line.field, line.value, false)?.let { add(it) }
+            }
             state.fields.filter { it.enabled && it.type == FieldType.NOTE }.forEach { f ->
                 iconRow(f, displayText(f, dynamic, style), false)?.let { add(it) }
             }
@@ -2040,8 +2018,8 @@ object WatermarkRenderer {
         val timeText = parts?.hm ?: timeRawOf(state, dynamic)
         val dateText = parts?.dateDash?.split("-")?.takeIf { it.size == 3 }
             ?.let { "${it[0]}年${it[1]}月${it[2]}日" } ?: ""
-        val locText = state.fields.firstOrNull { it.type == FieldType.LOCATION && it.enabled }
-            ?.let { displayText(it, dynamic, style) } ?: ""
+        val loc = state.fields.firstOrNull { it.type == FieldType.LOCATION && it.enabled }
+            ?.locationLines(dynamic, style) ?: LocationLines("")
         // 字段高亮（v0.6.66）：每条备注保留自己的画笔，红方块按各自行高居中
         val noteFields = state.fields.filter { it.enabled && it.type == FieldType.NOTE }
             .mapNotNull { f ->
@@ -2161,8 +2139,8 @@ object WatermarkRenderer {
         val timeDrawX = boxL - inkBounds.left * timePaint.textScaleX
 
         val addrRows = buildList<Pair<StaticLayout, TextPaint>> {
-            if (locText.isNotBlank()) {
-                add(newLayout(locText, addrPaint, addrW, lineSpacingExtra = bw * 0.011f) to addrPaint)
+            if (loc.text.isNotBlank()) {
+                add(locationLayout(loc, addrPaint, addrW, lineSpacingExtra = bw * 0.011f) to addrPaint)
             }
             noteFields.forEach { (f, t) ->
                 val paint = FieldHighlight.paint(addrPaint, f, style, w, t)
@@ -2930,26 +2908,10 @@ object WatermarkRenderer {
         )
         // 只有图像或二维码时不启动 WebView，也不让自带固定文案的模板补画文字。
         val hasText = state.fields.any { it.enabled && it.type.isText }
-        val tpl = WatermarkTemplates.find(state.templateId)
-        val isWeb = hasText && tpl?.backend == TemplateBackend.WEB && tpl.html != null
-        var renderState = state
-        if (isWeb) {
-            val key = webCacheKey(state, dynamic, minOf(canvasW, canvasH))
-            if (key != null) {
-                // 预览没渲过的尺寸（预览宽≠成片宽）在此补渲：烧录线程阻塞等待主线程 WebView 出图
-                if (WebTemplateRenderer.current(key) == null) {
-                    tpl?.let { WebTemplateRenderer.warmBlocking(key, it, state, dynamic, minOf(canvasW, canvasH)) }
-                }
-                WebTemplateRenderer.await(key)
-            }
-            if (WebTemplateRenderer.current(key ?: "") == null) {
-                // 超时兜底：回退经典布局，保证成片必有水印
-                renderState = state.copy(
-                    templateId = "classic",
-                    style = state.style.copy(layout = "CLASSIC"),
-                )
-            }
-        }
+        val renderState = if (hasText) resolveForOutput(state, dynamic, minOf(canvasW, canvasH)) else state
+        val isWeb = hasText && WatermarkTemplates.find(renderState.templateId)?.let {
+            it.backend == TemplateBackend.WEB && it.html != null
+        } == true
         val e = ((frameRotationDeg % 360) + 360) % 360
         val rad = Math.toRadians(e.toDouble())
         val cos = kotlin.math.cos(rad).toFloat()
@@ -2990,7 +2952,7 @@ object WatermarkRenderer {
         }
         // 网页位图按固定宽渲染（WebTemplateRenderer.RENDER_WIDTH），绘制时缩放到
         // 画面宽 × webScale 比例——预览与成片占比一致（native 位图 1:1 绘制）
-        val webScaled = isWeb && renderState === state
+        val webScaled = isWeb
         val drawW: Float
         val drawH: Float
         if (webScaled) {
@@ -3051,12 +3013,25 @@ object WatermarkRenderer {
         }
         canvas.restore()
         // 网页模板的位图归 WebTemplateRenderer 缓存所有，不能回收
-        if (!isWeb || renderState !== state) block.bitmap.recycle()
+        if (!isWeb) block.bitmap.recycle()
         // 图片水印：字段列表最上面那张画在核心水印**之上**（用户拍板：
         // 只有拉到所有字段最上方才能压住核心水印）。几何同 below 那一层（块为母体）
         ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, imageBlock, above = true)
         // 防伪码/品牌角标最后画：水印块拖到右下角时它们仍在最上层可见
         drawFrameMarks(canvas, canvasW, canvasH, state, antiFakeCode, state.navigationStamp(dynamic))
+    }
+
+    /** 正常叠加和照片底栏都使用同一套网页渲染、等待和超时回退逻辑。仅在工作线程调用。 */
+    internal fun resolveForOutput(state: WatermarkState, dynamic: DynamicValues, basis: Int): WatermarkState {
+        val tpl = WatermarkTemplates.find(state.templateId) ?: return state
+        if (tpl.backend != TemplateBackend.WEB || tpl.html == null) return state
+        val key = WebTemplateRenderer.cacheKey(state, tpl, dynamic, basis)
+        if (WebTemplateRenderer.current(key) == null) {
+            WebTemplateRenderer.warmBlocking(key, tpl, state, dynamic, basis)
+        }
+        if (WebTemplateRenderer.await(key) != null) return state
+        // 网页渲染超时，沿用普通成片的经典布局回退。
+        return state.copy(templateId = "classic", style = state.style.copy(layout = "CLASSIC"))
     }
 
     /** 取景器、确认页和成片共用。只有选中右下格时才需避开品牌/防伪码。 */
@@ -3071,6 +3046,8 @@ object WatermarkRenderer {
         badge: Bitmap? = if (state.marksEnabled && state.brandBadge) {
             com.engcamera.util.BrandBadgeImage.current(state.brandBadgeFile)
         } else null,
+        measureWidth: ((Float) -> Unit)? = null,
+        codeWidthLimit: Float = Float.POSITIVE_INFINITY,
     ): Float {
         val fixedFonts = TemplateFonts.enabled(state.style.layout)
         val inset = if (state.marksEnabled) {
@@ -3085,6 +3062,7 @@ object WatermarkRenderer {
                 badgeScale = state.brandBadgeScale,
                 badgeEnabled = state.brandBadge,
                 fixedBold = if (fixedFonts) TemplateFonts.title else null,
+                measureWidth = measureWidth, codeWidthLimit = codeWidthLimit,
             )
         } else 0f
         if (stamp != null) {
@@ -3131,14 +3109,8 @@ private fun recColorGlow(rec: Int): Int = (rec and 0x00FFFFFF) or (0x59 shl 24)
         }
         // LocationSource 的初始值/回退值是中文原文（如"未获取定位"），英文模式下要按当前语言显示
         val localized = localizeDynamicPlaceholder(text)
-        // 位置文本经纬度开关：关闭时剥离尾部 "(lat, lng)" 段（手动值/自动值同规则）
-        val located = if (f.type == FieldType.LOCATION && !style.showLatLng) stripLatLng(localized) else localized
-        // 天气 emoji 开关：命中天气词时在文本首位加扁平 emoji（原生/网页模板同规则）
-        return if (f.type == FieldType.WEATHER && style.weatherEmoji) {
-            weatherEmojiPrefix(located) + located
-        } else {
-            located
-        }
+        return if (f.type == FieldType.WEATHER && style.weatherEmoji) weatherEmojiPrefix(localized) + localized else localized
+
     }
 
     /**

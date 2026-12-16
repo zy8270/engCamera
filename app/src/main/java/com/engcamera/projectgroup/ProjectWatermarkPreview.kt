@@ -123,6 +123,21 @@ private suspend fun renderPreview(
         check(ready == true)
     }
     currentCoroutineContext().ensureActive()
+    if (state.photoFooter) {
+        val footer = com.engcamera.watermark.PhotoFooter.preview(
+            BASIS, FRAME_HEIGHT, state, values, com.engcamera.data.FullScreenWatermarkStore.current,
+        ) ?: return null
+        return try {
+            val scale = minOf(width.toFloat() / footer.width, height.toFloat() / footer.height)
+            val top = height - footer.height * scale
+            val x = (width - footer.width * scale) / 2f
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                Canvas(it).drawBitmap(footer, null, RectF(x, top, width - x, height.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+            }
+        } finally {
+            footer.recycle()
+        }
+    }
     val block = WatermarkRenderer.render(state, BASIS, values)
     val pictures = mutableListOf<Picture>()
     try {

@@ -8,8 +8,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,12 +26,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
+import com.engcamera.ui.ValueSliderRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,14 +45,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.engcamera.data.FieldType
 import com.engcamera.data.ImagePositionMode
 import com.engcamera.data.WatermarkField
 import com.engcamera.i18n.I18n
-import com.engcamera.ui.Disclosure
-import com.engcamera.ui.disclosureArrow
 import kotlin.math.roundToInt
 
 /**
@@ -61,7 +57,7 @@ import kotlin.math.roundToInt
  *
  * 两个形态：
  * - **文字**（默认）：标签 + 内容两个输入框，右上角「添加图片」→ 拉起相册；
- * - **图片**：图片预览（右上角红 X）+ 透明度拉杆 + 折叠的「位置 / 图片大小」，
+ * - **图片**：图片预览与位置并列，下方直接调整大小和透明度，
  *   右上角变成「重置」（= 改回文字字段，会丢图，二次确认）。
  *
  * 编辑已有的图片字段（[existingImage] 非空）直接以图片形态打开，确定=保存改动，
@@ -85,15 +81,15 @@ fun AddFieldDialog(
     onResetToText: (WatermarkField) -> Unit = {},
     onConfirmImageAndSave: (WatermarkField) -> Unit = {},
     initialPick: Uri? = null,
+    photoFooter: Boolean = false,
 ) {
     // 文字形态的输入框初值取自原字段：普通字段「添加图片」转过来时，万一存图失败
     // 退回文字形态，用户看到的还是自己原来的标签/内容（不会被清空）
     var label by remember(existingImage?.id) { mutableStateOf(existingImage?.label.orEmpty()) }
     var value by remember(existingImage?.id) { mutableStateOf(existingImage?.value.orEmpty()) }
     // 图片形态的字段草稿（非空 = 图片形态）
-    var image by remember(existingImage?.id) { mutableStateOf(existingImage) }
+    var image by remember(existingImage?.id) { mutableStateOf(existingImage?.takeIf { it.imageFile.isNotBlank() }) }
     var confirmReset by remember { mutableStateOf(false) }
-    var optionsOpen by remember { mutableStateOf(false) }
     // 带图进来（就地转换）时一开框就在存盘，直接把加载态点亮，避免闪一下「点击选择图片」
     var saving by remember { mutableStateOf(initialPick != null) }
 
@@ -109,12 +105,11 @@ fun AddFieldDialog(
      * 图片形态下不渲染、列表里也不显示，就等着「删图切回文字字段」时还原。
      * 所以重置文案要说「还原」而不是「清空」。
      */
-    val hasCachedText = existingImage != null && existingImage.imageFile.isNotBlank() &&
-        existingImage.label.isNotBlank() && existingImage.label != "图片水印"
+    val hasCachedText = value.isNotBlank() || (label.isNotBlank() && label != "图片水印")
 
     /** 存盘成功后把文件名/大小比例写进草稿（首次进入时创建图片字段草稿） */
     fun applySavedImage(name: String, ratio: Float) {
-        val base = image ?: WatermarkField(
+        val base = image ?: existingImage ?: WatermarkField(
             id = "c_${System.currentTimeMillis()}",
             type = FieldType.IMAGE,
             // 不能用「图片」当标签：词典里它是「Photos」（相册语境），行标题会翻错
@@ -128,6 +123,8 @@ fun AddFieldDialog(
         image = base.copy(
             imageFile = name,
             imageSize = ratio,
+            label = label.ifBlank { if (value.isBlank()) "图片水印" else "备注" },
+            value = value,
             // 普通文字字段就地转图片时草稿的类型还是 NOTE/CUSTOM，必须在这里改成 IMAGE
             // （否则「确定」写回的是个带图片文件名却仍按文字渲染的字段）。
             //
@@ -190,8 +187,6 @@ fun AddFieldDialog(
                         onResetToText(cur)
                     } else {
                         image = null
-                        label = ""
-                        value = ""
                     }
                 }) { Text(I18n.t("确定")) }
             },
@@ -203,160 +198,112 @@ fun AddFieldDialog(
 
     val img = image
     EditorDialog(
+        compact = true,
         onDismissRequest = onDismiss,
         title = {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(I18n.t(if (existingImage != null) "编辑字段" else "添加字段"))
-                Spacer(Modifier.weight(1f))
-                if (img != null) {
-                    TextButton(onClick = { confirmReset = true }) { Text(I18n.t("重置")) }
-                } else {
-                    // v0.6.63 修订（用户反馈 2026-12-09）：新增字段时也要有图标，
-                    // 与「编辑字段」标题栏里的「添加图片」保持同一视觉（原来只有纯文字）
-                    TextButton(onClick = { launchPicker() }, enabled = !saving) {
-                        Icon(
-                            Icons.Default.AddPhotoAlternate,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(I18n.t("添加图片"))
-                    }
+            FieldHeader(I18n.t(when {
+                img != null -> "图片水印"
+                existingImage != null -> "编辑字段"
+                else -> "添加字段"
+            })) {
+                TextButton(onClick = launchPicker, enabled = !saving) {
+                    Icon(Icons.Default.AddPhotoAlternate, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(I18n.t(if (img == null) "添加图片" else "更换图片"))
                 }
             }
         },
         text = {
-            if (img == null) {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (img == null) {
+                    if (saving) Text(I18n.t("正在读取图片…"), style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
-                        value = label,
-                        onValueChange = { label = it },
-                        label = { Text(I18n.t("标签（不填默认为备注）")) },
-                        singleLine = true,
+                        value = label, onValueChange = { label = it },
+                        label = { Text(I18n.t("标签")) }, placeholder = { Text(I18n.t("备注")) },
+                        textStyle = MaterialTheme.typography.bodyMedium, shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
                     )
                     OutlinedTextField(
-                        value = value,
-                        onValueChange = { value = it },
-                        label = { Text(I18n.t("内容（可不填）")) },
+                        value = value, onValueChange = { value = it }, label = { Text(I18n.t("内容（可不填）")) },
+                        minLines = 2, maxLines = 5, shape = RoundedCornerShape(12.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth(),
                     )
-                }
-            } else {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ImagePreviewBox(
-                        fileName = img.imageFile,
-                        saving = saving,
-                        onReplace = { launchPicker() },
-                        onClear = { confirmReset = true },
-                    )
-                    // 只有透明度放在外面，其余折叠（用户指定版式）
-                    LabeledSlider(
-                        label = I18n.t("透明度"),
-                        valueText = "${img.imageOpacity}%",
-                        value = img.imageOpacity.toFloat(),
-                        range = 10f..100f,
-                        onChange = { v ->
-                            image = img.copy(imageOpacity = v.roundToInt().coerceIn(10, 100))
-                        },
-                    )
-                    // 动画限制在固定的 Dialog 窗口内，避免每帧重建窗口阴影。
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { optionsOpen = !optionsOpen }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            I18n.t("位置与大小"),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Icon(
-                            Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp).disclosureArrow(optionsOpen),
-                        )
+                } else {
+                    val anchor = if (img.imagePosition == ImagePositionMode.FRAME_GRID)
+                        (img.imageY * 2).roundToInt().coerceIn(0, 2) * 3 + (img.imageX * 2).roundToInt().coerceIn(0, 2)
+                        else null
+                    val grid = @Composable {
+                        PositionGrid(anchor, { index ->
+                            image = img.copy(imagePosition = ImagePositionMode.FRAME_GRID,
+                                imageX = index % 3 / 2f, imageY = index / 3 / 2f)
+                        }, Modifier.width(146.dp))
                     }
-                    Disclosure(optionsOpen) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            ImageAnchorGrid(
-                                field = img,
-                                onPick = { nx, ny ->
-                                    image = img.copy(
-                                        imagePosition = ImagePositionMode.FRAME_GRID,
-                                        imageX = nx,
-                                        imageY = ny,
-                                    )
-                                },
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            LabeledSlider(
-                                label = I18n.t("图片大小"),
-                                valueText = "${(img.imageSize * 100).roundToInt()}%",
-                                value = img.imageSize,
-                                range = 0.05f..1.2f,
-                                onChange = { v -> image = img.copy(imageSize = v) },
-                            )
+                    val preview = @Composable { modifier: Modifier ->
+                        ImagePreviewBox(img.imageFile, saving, launchPicker, { confirmReset = true }, modifier)
+                    }
+                    if (photoFooter) {
+                        preview(Modifier.fillMaxWidth().height(128.dp))
+                        Text(I18n.t("图外模式下由底栏自动排版"), style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(I18n.t("按取景框定位"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            Text(anchor?.let { navPositionLabel(it) } ?: I18n.t(
+                                if (img.imagePosition == ImagePositionMode.BLOCK) "跟随水印" else "自由位置"),
+                                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                         }
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            if (maxWidth >= 240.dp) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    preview(Modifier.weight(1f).height(146.dp))
+                                    grid()
+                                }
+                            } else {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    preview(Modifier.fillMaxWidth().height(90.dp))
+                                    grid()
+                                }
+                            }
+                        }
+                    }
+                    Column {
+                        ValueSliderRow(I18n.t("图片大小"), "${(img.imageSize * 100).roundToInt()}%",
+                            img.imageSize, 0.05f..1.2f, onValueChange = { image = img.copy(imageSize = it) })
+                        ValueSliderRow(I18n.t("透明度"), "${img.imageOpacity}%",
+                            img.imageOpacity.toFloat(), 10f..100f, onValueChange = {
+                                image = img.copy(imageOpacity = it.roundToInt().coerceIn(10, 100))
+                            })
                     }
                 }
             }
         },
         confirmButton = {
-            // 按钮组语义（用户需求 2026-12-09）：
-            // - 新加图片 → 单个「添加」，保存后**直接回首页**，让用户第一时间看到图片
-            // - 编辑已有图片 → 「取消 / 确定（回水印编辑器）/ 确定并保存（回首页）」
-            // - 文字形态 → 「取消 / 确定」或（新增）「取消 / 添加」
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                DialogActionText(I18n.t("取消"), onDismiss)
-                val cur = image
-                if (cur != null) {
-                    if (hasImage) {
-                        // 编辑图片字段：确定 = 只回编辑器（用户还要继续调其他字段）
-                        DialogActionText(I18n.t("确定")) {
-                            if (cur.imageFile.isBlank()) onDismiss() else onConfirmImage(cur)
-                        }
-                        // 确定并保存：回首页（与文字字段的「确定并保存」同语义）
-                        DialogActionText(I18n.t("确定并保存")) {
-                            if (cur.imageFile.isBlank()) onDismiss() else onConfirmImageAndSave(cur)
-                        }
-                    } else {
-                        // 新加图片：添加即回首页（用户需求：第一时间看到添加的图片）
-                        DialogActionText(I18n.t("添加")) {
-                            if (cur.imageFile.isBlank()) {
-                                // 还没选图就点确定：没意义，等同取消（不落一个空图片字段）
-                                onDismiss()
-                            } else {
-                                onConfirmImageAndSave(cur)
-                            }
-                        }
-                    }
-                } else {
-                    DialogActionText(I18n.t(if (existingImage != null) "确定" else "添加")) {
-                        onConfirmText(FieldType.NOTE, label, value)
-                    }
-                }
-            }
+            FieldActions(
+                onDismiss = onDismiss, enabled = !saving,
+                onReset = if (img == null) null else ({ confirmReset = true }),
+                onApply = if (img != null && hasImage) ({ onConfirmImage(img) }) else null,
+                primary = I18n.t(when {
+                    img != null && hasImage -> "确定并保存"
+                    img == null && existingImage != null -> "确定"
+                    else -> "添加"
+                }),
+                onPrimary = {
+                    if (img == null) onConfirmText(FieldType.NOTE, label, value)
+                    else onConfirmImageAndSave(img)
+                },
+            )
         },
     )
 }
 
-/** 图片预览（右上角红 X；点图片本身可换图） */
 @Composable
 private fun ImagePreviewBox(
     fileName: String,
     saving: Boolean,
     onReplace: () -> Unit,
     onClear: () -> Unit,
+    modifier: Modifier,
 ) {
     val bmp = remember(fileName) {
         com.engcamera.util.WatermarkImageStore.current(fileName)
@@ -366,12 +313,10 @@ private fun ImagePreviewBox(
         com.engcamera.util.WatermarkImageStore.dimensionsOf(fileName)
     }
     Box(
-        Modifier
-            .fillMaxWidth()
-            .height(170.dp)
+        modifier
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable { if (!saving) onReplace() },
+            .clickable(enabled = !saving, onClickLabel = I18n.t("更换图片")) { onReplace() },
         contentAlignment = Alignment.Center,
     ) {
         if (bmp != null && !bmp.isRecycled) {
@@ -403,7 +348,7 @@ private fun ImagePreviewBox(
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
-        if (bmp != null) {
+        if (bmp != null && !saving) {
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
@@ -422,88 +367,5 @@ private fun ImagePreviewBox(
                 )
             }
         }
-    }
-}
-
-/** 以正立取景框为参照。拖动形成自由位置以后，不再高亮一个并未吸附的格子。 */
-@Composable
-private fun ImageAnchorGrid(field: WatermarkField, onPick: (Float, Float) -> Unit) {
-    val stops = listOf(0f, 0.5f, 1f)
-    val labels = listOf(
-        I18n.t("左上"), I18n.t("上"), I18n.t("右上"),
-        I18n.t("左"), I18n.t("中"), I18n.t("右"),
-        I18n.t("左下"), I18n.t("下"), I18n.t("右下"),
-    )
-    Column(
-        Modifier
-            .fillMaxWidth(0.62f)
-            .height(180.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-            .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        var idx = 0
-        stops.forEach { gy ->
-            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                stops.forEach { gx ->
-                    val selected = field.imagePosition == ImagePositionMode.FRAME_GRID &&
-                        field.imageX == gx && field.imageY == gy
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            )
-                            .border(
-                                width = if (selected) 0.dp else 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                                shape = RoundedCornerShape(6.dp),
-                            )
-                            .clickable { onPick(gx, gy) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            labels[idx],
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    idx++
-                }
-            }
-        }
-        Text(
-            I18n.t("按取景框定位"),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        )
-    }
-}
-
-@Composable
-private fun LabeledSlider(
-    label: String,
-    valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onChange: (Float) -> Unit,
-) {
-    Column {
-        Text(
-            "$label $valueText",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range,
-        )
     }
 }

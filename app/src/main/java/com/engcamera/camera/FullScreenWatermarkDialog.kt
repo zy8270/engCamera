@@ -28,7 +28,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
+import com.engcamera.ui.ValueSliderRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -85,7 +85,7 @@ fun FullScreenWatermarkDialog(
                 Modifier
                     .heightIn(max = 520.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 // ---------- 顶部预览：真实平铺效果（与烧录同一段绘制代码） ----------
                 // v0.6.56（用户需求 2026-12-05）：背景取相机取景器画面（与水印编辑器
@@ -93,7 +93,7 @@ fun FullScreenWatermarkDialog(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(140.dp)
+                        .height(124.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFF20242B)),
                 ) {
@@ -203,7 +203,7 @@ fun FullScreenWatermarkDialog(
                 )
 
                 // ---------- ④ 字体大小 ----------
-                FsSlider(
+                ValueSliderRow(
                     label = I18n.t("字体大小"),
                     valueText = String.format(java.util.Locale.US, "%.1f%%", fontPercent),
                     value = draft.fontSizeRatio,
@@ -263,7 +263,7 @@ fun FullScreenWatermarkDialog(
                     Column(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        FsSlider(
+                        ValueSliderRow(
                             label = I18n.t("密度"),
                             // 密度是"每行想铺几列"，整数
                             valueText = I18n.t("{n} 列").replace("{n}", "${draft.density}"),
@@ -273,21 +273,21 @@ fun FullScreenWatermarkDialog(
                                 draft = draft.copy(density = it.roundToInt().coerceIn(1, 8))
                             },
                         )
-                        FsSlider(
+                        ValueSliderRow(
                             label = I18n.t("行间距"),
                             valueText = String.format(java.util.Locale.US, "%.1f×", draft.rowSpacing),
                             value = draft.rowSpacing,
                             range = 1f..4f,
                             onValueChange = { draft = draft.copy(rowSpacing = it) },
                         )
-                        FsSlider(
+                        ValueSliderRow(
                             label = I18n.t("词间距"),
                             valueText = String.format(java.util.Locale.US, "%.1f×", draft.wordSpacing),
                             value = draft.wordSpacing,
                             range = 0f..3f,
                             onValueChange = { draft = draft.copy(wordSpacing = it) },
                         )
-                        FsSlider(
+                        ValueSliderRow(
                             label = I18n.t("角度"),
                             valueText = "${draft.angle.roundToInt()}°",
                             value = draft.angle,
@@ -296,7 +296,7 @@ fun FullScreenWatermarkDialog(
                         )
                         // 透明度（v0.6.58，用户需求 2026-12-05）：在颜色自带 alpha 之上
                         // 再乘一层，0~100%
-                        FsSlider(
+                        ValueSliderRow(
                             label = I18n.t("透明度"),
                             valueText = "${draft.opacity}%",
                             value = draft.opacity.toFloat(),
@@ -335,38 +335,6 @@ fun FullScreenWatermarkDialog(
                 draft = draft.copy(color = c)
                 showColorPicker = false
             },
-        )
-    }
-}
-
-/** 面板内的拖动条行：左标签、右数值，下面整行 Slider（与设置抽屉的观感一致） */
-@Composable
-private fun FsSlider(
-    label: String,
-    valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit,
-) {
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                valueText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onValueChange,
-            valueRange = range,
-            modifier = Modifier.fillMaxWidth(),
         )
     }
 }

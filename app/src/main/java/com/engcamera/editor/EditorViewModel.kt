@@ -101,6 +101,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
     /** 模板选项：颜色类（写入 WatermarkStyle 对应键） */
     fun setTemplateColor(key: String, color: Long) = repo.update { s ->
         val st = when (key) {
+            "photoFooterColor" -> s.style.copy(photoFooterColor = 0xFF000000L or (color and 0xFFFFFFL))
             "accentColor" -> s.style.copy(accentColor = color)
             "titleBgColor" -> s.style.copy(titleBgColor = color)
             "titleTextColor" -> s.style.copy(titleTextColor = color)
@@ -116,7 +117,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
     }
 
     /** 模板选项：水印位置 9 宫格（写锚点；不再随重力重置） */
-    fun setAnchor(ax: Float, ay: Float) = repo.update { it.copy(anchorX = ax, anchorY = ay) }
+    fun setAnchor(ax: Float, ay: Float) = repo.update { it.copy(anchorX = ax, anchorY = ay, photoFooter = false) }
+
+    fun setPhotoFooter() = repo.update { it.copy(photoFooter = true) }
 
     /** 编辑器相机预览（眼睛）下的水印拖动：编辑器画面即重力系，屏幕增量直接写锚点；
      *  拖动每帧只写内存，停手 400ms 后落盘一次（与相机页同款防抖） */
@@ -150,18 +153,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
     /** 时间显示格式（v0.6.18，用户需求 2026-11-09）：仅"时间整串渲染"的模板生效 */
     fun setTimeFormat(pattern: String) = repo.update { s ->
         s.copy(style = s.style.copy(timeFormat = pattern.ifBlank { com.engcamera.util.TimeFormat.DEFAULT }))
-    }
-
-    // ---------- v0.6.21 地址选项（Issue #3）----------
-
-    /** 地址层级顺序（逗号分隔 key）：写入后预览/成片立即按新顺序拼装 */
-    fun setAddressOrder(order: String) = repo.update { s ->
-        s.copy(style = s.style.copy(addressOrder = order))
-    }
-
-    /** 地址层级开关（逗号分隔 key = 被隐藏的层级） */
-    fun setAddressHidden(hidden: String) = repo.update { s ->
-        s.copy(style = s.style.copy(addressHidden = hidden))
     }
 
     // ---------- v0.6.16 防伪码 ----------
@@ -283,7 +274,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
                 "webBgOpacity" -> s.style.copy(webBgOpacity = value.toInt().coerceIn(0, 100))
                 "cornerRatio" -> s.style.copy(cornerRatio = value)
                 // 上限 1.0：渐变底栏拉满整张照片宽度（其他模板滑杆最大 0.9）
-                "maxWidthRatio" -> s.style.copy(maxWidthRatio = value.coerceIn(0.3f, 1f))
+                "maxWidthRatio" -> s.style.copy(
+                    maxWidthRatio = value.coerceIn(if (s.style.layout == "PATROL") 0.2f else 0.3f, 1f),
+                )
                 "recDotSize" -> s.style.copy(recDotSize = value)
                 "recDotOffset" -> s.style.copy(recDotOffset = value)
                 "recGlow" -> s.style.copy(recGlow = value)
@@ -563,9 +556,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
         // v0.6.59（用户需求 2026-12-06）：位置字段选中的搜索地点要跟着字段一起落盘，
         // 这样"改层级开关作用于选中地址"在下次打开对话框时依然成立
         pickedAddress: com.engcamera.data.AddressParts? = null,
+        locationStyle: com.engcamera.data.WatermarkStyle? = null,
     ) {
         repo.update { s ->
             s.copy(
+                // 位置和显示设置一次提交。取消对话框时不改工程，确定时不覆盖其他样式。
+                style = locationStyle?.let {
+                    s.style.copy(addressHidden = it.addressHidden, addressOrder = it.addressOrder,
+                        showLatLng = it.showLatLng, coordinateStyle = it.coordinateStyle)
+                } ?: s.style,
                 fields = s.fields.map {
                     if (it.id == id) {
                         it.copy(

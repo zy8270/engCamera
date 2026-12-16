@@ -8,7 +8,8 @@ import com.engcamera.data.WatermarkTemplate
 import com.engcamera.data.WatermarkStyle
 import com.engcamera.data.locationText
 import com.engcamera.data.localizeDynamicPlaceholder
-import com.engcamera.data.stripLatLng
+import com.engcamera.data.locationLines
+import com.engcamera.i18n.I18n
 import com.engcamera.data.weatherEmojiPrefix
 
 /**
@@ -53,17 +54,24 @@ object TemplateHtml {
             else -> f.value
         }
         // 天气 emoji 开关：文本值随开关变化，cacheKey 的 values 部分自动失效触发重渲
-        // 位置经纬度开关：与原生同规则剥离尾部 "(lat, lng)"（2026-10-16）
         val localized = localizeDynamicPlaceholder(text)
-        val located = if (f.type == FieldType.LOCATION && !style.showLatLng) stripLatLng(localized) else localized
-        return if (f.type == FieldType.WEATHER && style.weatherEmoji) weatherEmojiPrefix(located) + located else located
+        return if (f.type == FieldType.WEATHER && style.weatherEmoji) weatherEmojiPrefix(localized) + localized else localized
+    }
+
+    // WebView 会折叠纯文本换行。先转义用户文字，只给应用生成的坐标单独设置块级元素。
+    private fun locationHtml(f: WatermarkField, dynamic: DynamicValues, style: WatermarkStyle): String {
+        val loc = f.locationLines(dynamic, style)
+        val address = escape(loc.address).replace("\n", "<br>")
+        val coords = loc.coordinates ?: return address
+        if (address.isBlank()) return escape(coords)
+        return address + """<span style="display:block;white-space:nowrap">${escape(I18n.t("经纬度"))}：${escape(coords)}</span>"""
     }
 
     /** 字段当前文本（取该类型第一个"启用"的字段；关闭的字段显示标签兜底） */
     fun valueOf(type: FieldType, label: String, state: WatermarkState, dynamic: DynamicValues): String {
         val f = state.fields.firstOrNull { it.type == type && it.enabled } ?: return label
         val text = fieldValue(f, dynamic, state.style)
-        if (type == FieldType.LOCATION && f.pickedAddress != null) return text
+        if (type == FieldType.LOCATION) return text
         return text.ifBlank { label }
     }
 
@@ -89,8 +97,10 @@ object TemplateHtml {
             // 跳过整轮——否则 {{IMAGE}} 占位符会被 valueOf 的 ifBlank 兜成标签「图片」
             if (!type.isText) continue
             if (type in enabledTypes) {
-                val label = state.fields.firstOrNull { it.type == type && it.enabled }?.label ?: type.name
-                body = replacePlaceholder(body, type.name, escape(valueOf(type, label, state, dynamic)))
+                val field = state.fields.first { it.type == type && it.enabled }
+                val value = if (type == FieldType.LOCATION) locationHtml(field, dynamic, state.style)
+                    else escape(valueOf(type, field.label, state, dynamic))
+                body = replacePlaceholder(body, type.name, value)
             } else {
                 // 字段关闭：先移除 data-f 标记的专属行/块，再把残留占位符替换为空
                 body = removeFieldBlocks(body, type.name)
@@ -134,7 +144,8 @@ object TemplateHtml {
         }
         if (extra.isEmpty()) return body.replace(EXTRA_MARKER, "")
         val rows = extra.joinToString("") { f ->
-            val text = escape(fieldValue(f, dynamic, state.style))
+            val text = if (f.type == FieldType.LOCATION) locationHtml(f, dynamic, state.style)
+                else escape(fieldValue(f, dynamic, state.style))
             // 标签随界面语言（与原生渲染同规则）
             val labelTxt = if (f.label.isBlank()) "" else com.engcamera.i18n.I18n.t(f.label)
             if (labelTxt.isBlank()) "<div>$text</div>" else "<div>${escape(labelTxt)}：$text</div>"
@@ -144,9 +155,8 @@ object TemplateHtml {
 
     private fun replacePlaceholder(html: String, type: String, value: String): String {
         // {{TYPE}} 与 {{TYPE|attr=val|...}} 两种形式都替换为值（注意 Android ICU 需转义 }）
-        val plain = "{{$type}}"
         val withAttrs = Regex("\\{\\{$type(?:\\|[^}]*)?\\}\\}")
-        return html.replace(plain, value).replace(withAttrs, value)
+        return withAttrs.replace(html) { value }
     }
 
     /**

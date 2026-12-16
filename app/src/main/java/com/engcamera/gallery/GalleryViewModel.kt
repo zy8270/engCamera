@@ -2,223 +2,183 @@ package com.engcamera.gallery
 
 import android.app.Application
 import android.net.Uri
-import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.engcamera.EngCameraApp
-import com.engcamera.util.MediaSaver
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import com.engcamera.i18n.I18n
+import com.engcamera.util.MediaSaver.MediaEntry
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 
-/**
- * 多选模式枚举
- */
-enum class SelectionMode {
-    BROWSE,      // 浏览模式
-    MULTI_SELECT // 多选模式
-}
-
-/**
- * 绘画模式枚举（选择/取消选择）
- */
-enum class PaintMode {
-    SELECT,    // 选择模式
-    DESELECT   // 取消选择模式
-}
-
-/**
- * 自动滚动方向枚举
- */
-enum class AutoScrollDirection {
-    NONE,  // 不滚动
-    UP,    // 向上滚动
-    DOWN   // 向下滚动
-}
-
-data class GalleryState(
-    val items: List<MediaSaver.MediaEntry> = emptyList(),
+internal data class GalleryState(
+    val album: Album = Album(),
     val loading: Boolean = true,
-    val mode: SelectionMode = SelectionMode.BROWSE,
+    val error: Boolean = false,
+    val selecting: Boolean = false,
     val selected: Set<Uri> = emptySet(),
-    val paintMode: PaintMode = PaintMode.SELECT,
-    val autoScroll: AutoScrollDirection = AutoScrollDirection.NONE,
-    val longPressItem: Uri? = null,
-    val lastPaintedItem: Uri? = null,
     val toast: String? = null,
-)
+    val copying: Pair<Int, Int>? = null,
+) {
+    fun selection() = selected.mapNotNull(album::entry)
+}
 
-class GalleryViewModel(app: Application) : AndroidViewModel(app) {
-
-    private val repo = (app as EngCameraApp).container.repository
-
-    /** 网格列数（捏合后记忆，3-6 列） */
+internal class GalleryViewModel(app: Application) : AndroidViewModel(app) {
+    private val container = (app as EngCameraApp).container
+    private val repo = container.repository
     val columns: StateFlow<Int> = repo.galleryColumns
 
-    fun setColumns(n: Int) = repo.setGalleryColumns(n)
+    fun setColumns(n: Int) = repo.setGalleryColumns(n.coerceIn(3, 6))
 
     private val _state = MutableStateFlow(GalleryState())
-    val state: StateFlow<GalleryState> = _state.asStateFlow()
+    val state = _state.asStateFlow()
 
-    fun refresh() {
-        viewModelScope.launch(Dispatchers.IO) {
-            // 用户确认（2026-10-10）：相册展示手机全部照片/视频，不只本应用拍摄
-            val items = MediaSaver.queryAllMedia(getApplication())
-            _state.update { s ->
-                val selected = if (s.selected.isEmpty()) s.selected else {
-                    items.asSequence().map { it.uri }.filter { it in s.selected }.toSet()
+    private var all: List<MediaEntry>? = null
+    private var access: GalleryAccess? = null
+    private var query: Job? = null
+    private var filtering: Job? = null
+    private var filter = Filters()
+    private var names = emptyList<String>()
+
+    fun refresh(current: GalleryAccess, force: Boolean = false) {
+        query?.cancel()
+        if (access != current) {
+            filtering?.cancel()
+            all = null
+            _state.update { GalleryState(copying = it.copying) }
+        }
+        access = current
+        query =
+            viewModelScope.launch {
+                try {
+                    val media =
+                        withContext(Dispatchers.IO) { container.galleryIndex.load(current, force) }
+                    val projects = repo.projects.value.projects.map { it.name }
+                    if (
+                        media === all &&
+                            projects == names &&
+                            !_state.value.error &&
+                            !current.partial
+                    )
+                        return@launch
+                    names = projects
+                    all = media
+                    showFilter(filter)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _state.update { it.copy(loading = false, error = true) }
                 }
-                s.copy(items = items, selected = selected, loading = false)
             }
-        }
     }
 
-    /**
-     * 长按/滑动刚选中的项与时间。
-     * 长按原地松手时，格子会把这次按住当成 click 回调，
-     * UI 层可读取这两个值来忽略这次 click，避免刚选中的项被 toggle 掉。
-     */
-    private var lastSelectUri: Uri? = null
-    private var lastSelectElapsed = 0L
-
-    private fun markSelect(uri: Uri) {
-        lastSelectUri = uri
-        lastSelectElapsed = SystemClock.elapsedRealtime()
-    }
-
-    /** 供 UI 层判断某个 click 是否应当被忽略（因为在触摸手势里已经处理过它） */
-    fun shouldIgnoreClick(uri: Uri, windowMs: Long = 500L): Boolean {
-        val u = lastSelectUri ?: return false
-        return u == uri && (SystemClock.elapsedRealtime() - lastSelectElapsed) < windowMs
-    }
-
-    /**
-     * 长按处理：进入多选模式。
-     * 起点默认选中，paintMode 固定为 SELECT；
-     * 同时把起点写成 lastPaintedItem，避免同一手势里后续滑回起点被重复处理。
-     */
-    fun onLongPress(uri: Uri) {
-        _state.update { s ->
-            if (s.mode != SelectionMode.BROWSE) return@update s
-            s.copy(
-                mode = SelectionMode.MULTI_SELECT,
-                selected = s.selected + uri,
-                paintMode = PaintMode.SELECT,
-                longPressItem = uri,
-                lastPaintedItem = uri,
-            )
-        }
-        markSelect(uri)
-    }
-
-    /**
-     * 触摸按下处理。
-     * - BROWSE：交给 UI 处理长按计时器，这里不改状态（也不能改，否则会污染 selected）
-     * - MULTI_SELECT：根据起点是否已选中决定画笔模式，然后对起点应用一次画笔
-     */
-    fun onTouchDown(uri: Uri) {
-        val s = _state.value
-        if (s.mode != SelectionMode.MULTI_SELECT) return
-        val newPaintMode = if (uri in s.selected) PaintMode.DESELECT else PaintMode.SELECT
-        _state.update {
-            it.copy(paintMode = newPaintMode, lastPaintedItem = null)
-        }
-        applyPaint(uri)
-    }
-
-    /**
-     * 触摸移动处理。
-     * - BROWSE：交给 UI 处理滚动
-     * - MULTI_SELECT：对经过的项应用当前画笔模式
-     */
-    fun onTouchMove(uri: Uri) {
-        if (_state.value.mode != SelectionMode.MULTI_SELECT) return
-        applyPaint(uri)
-    }
-
-    /**
-     * 应用画笔：
-     * 把 uri 强制设成 paintMode 对应的状态（不是 toggle）；
-     * 同一手势内对同一个 uri 只处理一次。
-     */
-    private fun applyPaint(uri: Uri) {
-        _state.update { s ->
-            if (uri == s.lastPaintedItem) return@update s
-            val newSelected = when (s.paintMode) {
-                PaintMode.SELECT -> s.selected + uri
-                PaintMode.DESELECT -> s.selected - uri
+    fun showFilter(next: Filters) {
+        val media = all ?: return
+        val changed = next != filter
+        filter = next
+        filtering?.cancel()
+        filtering =
+            viewModelScope.launch {
+                val page = withContext(Dispatchers.Default) { buildAlbum(media, next, names) }
+                _state.update { old ->
+                    val kept =
+                        if (changed) emptySet()
+                        else old.selected.filterTo(linkedSetOf()) { it in page.positions }
+                    old.copy(
+                        album = page,
+                        loading = false,
+                        error = false,
+                        selected = kept,
+                        selecting =
+                            !changed &&
+                                old.selecting &&
+                                page.items.isNotEmpty() &&
+                                (kept.isNotEmpty() || old.selected.isEmpty()),
+                    )
+                }
             }
-            s.copy(selected = newSelected, lastPaintedItem = uri)
-        }
-        markSelect(uri)
     }
 
-    /**
-     * 触摸抬起处理：结束当前笔画，清掉自动滚动和去重标记。
-     * selected / paintMode 保留，允许后续继续点击或再次涂抹。
-     */
-    fun onTouchUp() {
+    fun beginSelection() = _state.update { it.copy(selecting = true) }
+
+    fun clearSelection() = _state.update { it.copy(selecting = false, selected = emptySet()) }
+
+    fun toggle(uri: Uri) = mark(uri, uri !in state.value.selected)
+
+    fun mark(uri: Uri, checked: Boolean) {
         _state.update { s ->
-            s.copy(
-                autoScroll = AutoScrollDirection.NONE,
-                lastPaintedItem = null,
-            )
+            if (uri !in s.album.positions || checked == (uri in s.selected)) s
+            else
+                s.copy(
+                    selecting = true,
+                    selected = if (checked) s.selected + uri else s.selected - uri,
+                )
         }
     }
 
-    /**
-     * 更新自动滚动状态（由 UI 层根据手指位置调用）。
-     */
-    fun updateAutoScroll(direction: AutoScrollDirection) {
+    fun toggleGroup(items: List<MediaEntry>) {
+        if (items.isEmpty()) return
         _state.update { s ->
-            s.copy(autoScroll = direction)
+            val allSelected = items.all { it.uri in s.selected }
+            val picked = LinkedHashSet(s.selected)
+            for (item in items) {
+                if (allSelected) picked.remove(item.uri)
+                else if (item.uri in s.album.positions) picked.add(item.uri)
+            }
+            s.copy(selecting = true, selected = picked)
         }
     }
 
-    /**
-     * 清除选择（退出多选）。
-     */
-    fun clearSelection() {
-        _state.update { s ->
-            s.copy(
-                mode = SelectionMode.BROWSE,
-                selected = emptySet(),
-                paintMode = PaintMode.SELECT,
-                autoScroll = AutoScrollDirection.NONE,
-                longPressItem = null,
-                lastPaintedItem = null,
-            )
-        }
-    }
+    fun message(text: String?) = _state.update { it.copy(toast = text) }
 
-    /** Android 10 及以下：直接删除（本 App 自己的文件） */
-    fun deleteDirect(uris: Set<Uri>) {
+    fun deleteDirect(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val resolver = getApplication<Application>().contentResolver
-            var failed = 0
-            uris.forEach { u ->
-                runCatching { resolver.delete(u, null, null) }.onFailure { failed++ }
-            }
-            _state.update { it.copy(mode = SelectionMode.BROWSE, selected = emptySet()) }
-            refresh()
-            _state.update {
-                it.copy(toast = if (failed == 0) I18n.t("已删除 {n} 项").replace("{n}", "${uris.size}") else I18n.t("有 {n} 项删除失败").replace("{n}", "$failed"))
-            }
+        viewModelScope.launch {
+            val failed =
+                withContext(Dispatchers.IO) {
+                    val resolver = getApplication<Application>().contentResolver
+                    uris.filter { uri ->
+                        runCatching { resolver.delete(uri, null, null) }.getOrDefault(0) == 0
+                    }
+                }
+            if (failed.isEmpty()) clearSelection()
+            message(
+                if (failed.isEmpty()) I18n.t("已删除 {n} 项").replace("{n}", "${uris.size}")
+                else I18n.t("有 {n} 项删除失败").replace("{n}", "${failed.size}")
+            )
+            refresh(galleryAccess(getApplication()), force = true)
         }
     }
 
-    /** Android 11+ 系统删除确认完成后调用（无论确认与否） */
-    fun onSystemDeleteFinished() {
-        _state.update { it.copy(mode = SelectionMode.BROWSE, selected = emptySet()) }
-        refresh()
-    }
+    private var exportJob: Job? = null
 
-    fun consumeToast() {
-        _state.update { it.copy(toast = null) }
+    fun cancelExport() = exportJob?.cancel()
+
+    fun export(tree: Uri, items: List<MediaEntry>) {
+        if (items.isEmpty() || exportJob?.isActive == true) return
+        exportJob =
+            viewModelScope.launch {
+                _state.update { it.copy(copying = 0 to items.size) }
+                try {
+                    val success =
+                        withContext(Dispatchers.IO) {
+                            exportMedia(getApplication(), tree, items) { index ->
+                                _state.update { it.copy(copying = index to items.size) }
+                            }
+                        }
+                    message(
+                        I18n.t("已导出 {n} 项，失败 {f} 项")
+                            .replace("{n}", "$success")
+                            .replace("{f}", "${items.size - success}")
+                    )
+                    if (success == items.size) clearSelection()
+                } catch (e: CancellationException) {
+                    message(I18n.t("已停止导出，已完成的文件保留"))
+                    throw e
+                } catch (_: Exception) {
+                    message(I18n.t("导出失败，请检查目录和可用空间"))
+                } finally {
+                    _state.update { it.copy(copying = null) }
+                }
+            }
     }
 }

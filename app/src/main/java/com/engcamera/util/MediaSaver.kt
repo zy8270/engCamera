@@ -43,13 +43,16 @@ object MediaSaver {
         val mimeType: String,
         /** 拍摄时间（毫秒），部分来源可能为 0 */
         val takenAtMs: Long = 0L,
+        val folder: String = "",
+        val modified: Long = 0L,
+        val generation: Long = 0L,
     )
 
     /** 排序键：优先拍摄时间，缺失回退入库时间（相册从新到旧） */
     private fun MediaEntry.sortKey(): Long = if (takenAtMs > 0) takenAtMs else dateAdded * 1000
 
     /** 工程组名进文件名前先清理：去掉文件系统非法字符，空白转下划线，限长避免超长文件名 */
-    private fun sanitizeProjectName(raw: String): String =
+    internal fun sanitizeProjectName(raw: String): String =
         raw.trim()
             .replace(Regex("[\\\\/:*?\"<>|\\r\\n\\t]"), "")
             .replace(Regex("\\s+"), "_")
@@ -249,91 +252,72 @@ object MediaSaver {
     /** 查询本 App 拍摄的照片+录像，按添加时间倒序 */
     fun queryOwnMedia(context: Context): List<MediaEntry> = queryMedia(context, ownOnly = true)
 
-    /** 查询手机全部照片+录像，按添加时间倒序（需存储读取权限） */
-    fun queryAllMedia(context: Context): List<MediaEntry> = queryMedia(context, ownOnly = false)
+    internal val newestFirst = compareByDescending<MediaEntry> { it.sortKey() }
+        .thenByDescending { it.dateAdded }.thenByDescending { it.id }
 
-    private fun queryMedia(context: Context, ownOnly: Boolean): List<MediaEntry> {
-        val out = mutableListOf<MediaEntry>()
-        val resolver = context.contentResolver
+    fun queryLatestOwnMedia(context: Context): MediaEntry? =
+        queryMedia(context, ownOnly = true, latestOnly = true).firstOrNull()
 
-        // 安卓9及以下（旧权限模型）：无 READ_EXTERNAL_STORAGE 时查外部媒体直接抛
-        // SecurityException（安卓10+ 分区存储允许无权限读自己贡献的媒体，不抛）——
-        // 无权限返回空列表降级：启动预加载「最新」为空不闪退（安卓9 用户反馈 2026-10-31）；
-        // 相册页有自己的授权流程，授权后照常查询
+    private fun queryMedia(context: Context, ownOnly: Boolean, latestOnly: Boolean = false): List<MediaEntry> {
         if (Build.VERSION.SDK_INT < 29 &&
             context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            return out
+        ) return emptyList()
+        val out = mutableListOf<MediaEntry>()
+        for (video in listOf(false, true)) {
+            val entries = runCatching {
+                readCollection(context, video, ownOnly = ownOnly)
+            }.getOrDefault(emptyList())
+            if (latestOnly) entries.minWithOrNull(newestFirst)?.let(out::add) else out.addAll(entries)
         }
+        return out.sortedWith(newestFirst)
+    }
 
-        fun queryCollection(collection: Uri, isVideo: Boolean) {
-            val projection = mutableListOf(
-                MediaStore.MediaColumns._ID,
-                MediaStore.MediaColumns.DISPLAY_NAME,
-                MediaStore.MediaColumns.DATE_ADDED,
-                MediaStore.MediaColumns.MIME_TYPE,
-                MediaStore.MediaColumns.DATE_TAKEN,
-            )
-            if (isVideo) projection.add(MediaStore.Video.VideoColumns.DURATION)
-            val selection: String?
-            val args: Array<String>?
-            if (ownOnly) {
-                // 自定义保存目录（SAF）的文件不在 DCIM/Camera：名字前缀 engCamera_ 即算本应用拍摄
-                if (Build.VERSION.SDK_INT >= 29) {
-                    selection =
-                        "(${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?)" +
-                            " OR ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?"
-                    args = arrayOf(RELATIVE_DIR, "$FILE_PREFIX%", "$FILE_PREFIX%")
-                } else {
-                    selection = "${MediaStore.MediaColumns.DATA} LIKE ?"
-                    args = arrayOf("%${RELATIVE_DIR}$FILE_PREFIX%")
-                }
-            } else {
-                selection = null
-                args = null
-            }
-            // 个别 OEM 的 MediaProvider 在其他版本也可能拒查：失败按空集合处理不崩
-            runCatching {
-                resolver.query(
-                    collection,
-                    projection.toTypedArray(),
-                    selection,
-                    args,
-                    "${MediaStore.MediaColumns.DATE_ADDED} DESC",
-                )
-            }.getOrNull()?.use { c ->
-                val iId = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-                val iName = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-                val iDate = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
-                val iMime = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
-                val iDur = if (isVideo) c.getColumnIndex(MediaStore.Video.VideoColumns.DURATION) else -1
-                val iTaken = c.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
+    internal fun mediaUri(video: Boolean): Uri = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+
+    /** 增量刷新时只取有变化的行。相册自行区分空结果、权限变化与查询失败。 */
+    internal fun readCollection(
+        context: Context, video: Boolean, ids: List<Long>? = null, ownOnly: Boolean = false,
+        useGeneration: Boolean = false,
+    ): List<MediaEntry> {
+        if (ids != null && ids.isEmpty()) return emptyList()
+        val uri = mediaUri(video)
+        val columns = mutableListOf("_id", "_display_name", "date_added", "mime_type", "datetaken", "date_modified")
+        if (video) columns.add(MediaStore.Video.VideoColumns.DURATION)
+        if (!ownOnly) columns.add(if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH else "_data")
+        if (useGeneration && Build.VERSION.SDK_INT >= 30) columns.add(MediaStore.MediaColumns.GENERATION_MODIFIED)
+        val selection = when {
+            ids != null -> "_id IN (${ids.joinToString(",") { "?" }})"
+            ownOnly -> "_display_name LIKE ?"
+            else -> null
+        }
+        val args = when {
+            ids != null -> ids.map { it.toString() }.toTypedArray()
+            ownOnly -> arrayOf("$FILE_PREFIX%")
+            else -> null
+        }
+        val cursor = context.contentResolver.query(uri, columns.toTypedArray(), selection, args, null)
+            ?: error("MediaStore unavailable")
+        return cursor.use { c ->
+            val duration = c.getColumnIndex("duration")
+            val folder = c.getColumnIndex(if (Build.VERSION.SDK_INT >= 29) "relative_path" else "_data")
+            val generation = c.getColumnIndex("generation_modified")
+            buildList {
                 while (c.moveToNext()) {
-                    out += MediaEntry(
-                        id = c.getLong(iId),
-                        uri = ContentUris.withAppendedId(collection, c.getLong(iId)),
-                        isVideo = isVideo,
-                        name = c.getString(iName) ?: "",
-                        dateAdded = c.getLong(iDate),
-                        durationMs = if (iDur >= 0) c.getLong(iDur) else 0L,
-                        mimeType = if (iMime >= 0) c.getString(iMime) ?: "" else "",
-                        takenAtMs = if (iTaken >= 0) c.getString(iTaken)?.toLongOrNull() ?: 0L else 0L,
-                    )
+                    val id = c.getLong(0)
+                    val name = c.getString(1).orEmpty()
+                    if (ownOnly && !name.startsWith(FILE_PREFIX, ignoreCase = true)) continue
+                    val path = if (folder >= 0) c.getString(folder).orEmpty() else ""
+                    add(MediaEntry(
+                        id, ContentUris.withAppendedId(uri, id), video, name, c.getLong(2),
+                        if (duration >= 0) c.getLong(duration) else 0L, c.getString(3).orEmpty(),
+                        c.getLong(4), if (Build.VERSION.SDK_INT >= 29) path else path.substringBeforeLast('/', ""),
+                        c.getLong(5), if (generation >= 0) c.getLong(generation) else 0L,
+                    ))
                 }
             }
         }
-
-        queryCollection(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, isVideo = false)
-        queryCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, isVideo = true)
-        // 按拍摄时间从新到旧；拍摄时间缺失回退入库时间。
-        // 时间相同（同秒双张）时后插入的在前——水印版后插入，因此 水印=最新=第一张、原图第二张
-        // （用户确认 2026-10-11：两个相册都以水印图为最新；DATE_TAKEN 可能被 MIUI 按 EXIF 覆盖回同值）
-        return out.sortedWith(
-            compareByDescending<MediaEntry> { it.sortKey() }
-                .thenByDescending { it.dateAdded }
-                .thenByDescending { it.id },
-        )
     }
 
     /** EXIF 方向转旋转角（计划书 9：合成前必须旋转） */

@@ -80,4 +80,21 @@ class PhotoConfirmationTest {
         val noCount = target.state.copy(fields = emptyList())
         assertSame(noCount, noCount.incrementPhotoCount())
     }
+
+    @Test fun footerFollowsSelectedProjectAndCannotBeDraggedOverPhoto() {
+        val below = target.copy(state = target.state.copy(photoFooter = true))
+        val chosen = switched.copy(projects = listOf(original, below))
+        assertEquals(below, photo.resolve(chosen))
+        assertSame(photo, photo.drag(chosen, .5f, -.25f))
+        assertEquals(false, photo.resolve(chosen.copy(current = original.id)).state.photoFooter)
+    }
+
+    @Test fun returningFromFooterUsesTheChosenCellInConfirmation() {
+        val captured = photo.copy(original = original.state.copy(photoFooter = true))
+        val right = original.copy(state = original.state.copy(anchorX = 1f, anchorY = 0f))
+        val state = captured.resolve(groups.copy(projects = listOf(right))).state
+        assertEquals(1f, state.anchorX)
+        assertEquals(0f, state.anchorY)
+        assertEquals(false, state.photoFooter)
+    }
 }

@@ -13,12 +13,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +38,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import com.engcamera.ui.DotSlider
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import com.engcamera.i18n.I18n
@@ -55,6 +58,7 @@ fun ColorPickerDialog(
     initial: Long,
     onDismiss: () -> Unit,
     onConfirm: (Long) -> Unit,
+    allowAlpha: Boolean = true,
 ) {
     // HSV + Alpha 状态（hue 0..360，sat/val/alpha 0..1）
     val initHsv = remember(initial) {
@@ -64,37 +68,24 @@ fun ColorPickerDialog(
     var sat by remember { mutableFloatStateOf(initHsv[1]) }
     var value by remember { mutableFloatStateOf(initHsv[2]) }
     var alpha by remember { mutableFloatStateOf(((initial ushr 24) and 0xFF) / 255f) }
-    var hexText by remember { mutableStateOf(formatHex(initial)) }
+    fun hex(c: Long) = if (allowAlpha) formatHex(c) else "#" + formatHex(c).takeLast(6)
+    var hexText by remember { mutableStateOf(hex(initial)) }
 
-    fun currentColor(): Color = Color.hsv(hue, sat, value, alpha)
+    fun currentColor(): Color = Color.hsv(hue, sat, value, if (allowAlpha) alpha else 1f)
     fun syncHex() {
         val argb = currentColor().toArgb()
-        hexText = formatHex(argb.toLong() and 0xFFFFFFFFL)
+        hexText = hex(argb.toLong() and 0xFFFFFFFFL)
     }
 
     EditorDialog(
+        compact = true,
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // 半透明预览：棋盘格上叠当前色
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                ) {
-                    Checkerboard(Modifier.fillMaxSize())
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(currentColor()),
-                    )
-                }
                 // 饱和度/明度二维窗口（背景 = 当前色相从白到黑的全谱）
                 SvWindow(
                     hue = hue,
@@ -106,39 +97,47 @@ fun ColorPickerDialog(
                         syncHex()
                     },
                 )
-                // 色相条
-                HueBar(
-                    hue = hue,
-                    onChange = { hue = it; syncHex() },
-                )
-                // 透明度拉杆（棋盘格上从全透明拉到当前色相纯色）
-                AlphaBar(
-                    hue = hue,
-                    sat = sat,
-                    value = value,
-                    alpha = alpha,
-                    onChange = {
-                        alpha = it
+                Column {
+                    val rainbow = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
+                    GradientSlider(I18n.t("色相"), "${hue.roundToInt()}°", hue, 0f..360f,
+                        Color.hsv(hue, 1f, 1f), rainbow, false) {
+                        hue = it
                         syncHex()
-                    },
-                )
-                OutlinedTextField(
-                    value = hexText,
-                    onValueChange = { s ->
-                        hexText = s.take(9)
-                        parseHex(s)?.let { argb ->
-                            val hsv = FloatArray(3)
-                            android.graphics.Color.colorToHSV(argb.toInt(), hsv)
-                            hue = hsv[0]
-                            sat = hsv[1]
-                            value = hsv[2]
-                            alpha = ((argb ushr 24) and 0xFF) / 255f
+                    }
+                    if (allowAlpha) {
+                        val tint = Color.hsv(hue, sat, value)
+                        GradientSlider(I18n.t("不透明度"), "${(alpha * 100).roundToInt()}%", alpha, 0f..1f,
+                            currentColor(), listOf(tint.copy(alpha = 0f), tint), true) {
+                            alpha = it
+                            syncHex()
                         }
-                    },
-                    label = { Text("#AARRGGBB") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.padding(top = 6.dp).size(52.dp).clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))) {
+                        Checkerboard(Modifier.fillMaxSize())
+                        Box(Modifier.fillMaxSize().background(currentColor()))
+                    }
+                    OutlinedTextField(
+                        value = hexText,
+                        onValueChange = { s ->
+                            hexText = s.take(if (allowAlpha) 9 else 7)
+                            parseHex(hexText)?.let { argb ->
+                                val hsv = FloatArray(3)
+                                android.graphics.Color.colorToHSV(argb.toInt(), hsv)
+                                hue = hsv[0]
+                                sat = hsv[1]
+                                value = hsv[2]
+                                alpha = ((argb ushr 24) and 0xFF) / 255f
+                            }
+                        },
+                        label = { Text(if (allowAlpha) "#AARRGGBB" else "#RRGGBB") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                }
             }
         },
         confirmButton = {
@@ -166,7 +165,7 @@ private fun parseHex(s: String): Long? {
 @Composable
 private fun Checkerboard(modifier: Modifier) {
     Canvas(modifier) {
-        val cell = 8.dp.toPx()
+        val cell = 5.dp.toPx()
         val nx = (size.width / cell).toInt() + 1
         val ny = (size.height / cell).toInt() + 1
         for (y in 0..ny) {
@@ -180,8 +179,6 @@ private fun Checkerboard(modifier: Modifier) {
         }
     }
 }
-
-/** 色相/透明度条上拖动取值：横条统一处理（y 固定取条中线） */
 
 /** 饱和度/明度二维窗口：背景 = 当前色相的白→纯色→黑全谱，圆圈光标 */
 @Composable
@@ -229,120 +226,20 @@ private fun SvWindow(
     }
 }
 
-/** 色相条：全谱渐变，光标为竖线 */
+/** 色谱和透明度底纹仍显示实际颜色，滑块和点击范围与其他调节项一致。 */
 @Composable
-private fun HueBar(hue: Float, onChange: (Float) -> Unit) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(24.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    fun update(pos: Offset) {
-                        if (size.width <= 0) return
-                        onChange((pos.x / size.width * 360f).coerceIn(0f, 360f))
-                    }
-                    update(down.position)
-                    down.consume()
-                    drag(down.id) { change ->
-                        update(change.position)
-                        change.consume()
-                    }
-                }
-            },
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawRect(
-                Brush.horizontalGradient(
-                    listOf(
-                        Color.Red,
-                        Color(0xFFFFFF00),
-                        Color.Green,
-                        Color(0xFF00FFFF),
-                        Color.Blue,
-                        Color(0xFFFF00FF),
-                        Color.Red,
-                    ),
-                ),
-            )
-            val x = (hue / 360f) * size.width
-            drawRect(
-                Color.Transparent,
-                topLeft = Offset(x - 2f, 0f),
-                size = Size(4f, size.height.toFloat()),
-            )
-            drawLine(
-                Color.Black,
-                start = Offset(x, 0f),
-                end = Offset(x, size.height.toFloat()),
-                strokeWidth = 1.5f,
-            )
-        }
-    }
-}
-
-/** 透明度拉杆：棋盘格上从全透明到当前色相纯色的渐变，光标为竖线 */
-@Composable
-private fun AlphaBar(
-    hue: Float,
-    sat: Float,
-    value: Float,
-    alpha: Float,
-    onChange: (Float) -> Unit,
+private fun GradientSlider(
+    label: String, description: String, value: Float, range: ClosedFloatingPointRange<Float>,
+    thumb: Color, stops: List<Color>, checker: Boolean, onChange: (Float) -> Unit,
 ) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(24.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .pointerInput(hue, sat, value) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    fun update(pos: Offset) {
-                        if (size.width <= 0) return
-                        onChange((pos.x / size.width).coerceIn(0f, 1f))
-                    }
-                    update(down.position)
-                    down.consume()
-                    drag(down.id) { change ->
-                        update(change.position)
-                        change.consume()
-                    }
-                }
-            },
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            CheckerboardDraw(this)
-            val pure = Color.hsv(hue, 1f, 1f)
-            drawRect(
-                Brush.horizontalGradient(
-                    listOf(pure.copy(alpha = 0f), pure),
-                ),
-            )
-            val x = alpha * size.width
-            drawLine(
-                Color.Black,
-                start = Offset(x, 0f),
-                end = Offset(x, size.height.toFloat()),
-                strokeWidth = 1.5f,
-            )
-        }
-    }
-}
-
-private fun CheckerboardDraw(scope: androidx.compose.ui.graphics.drawscope.DrawScope) {
-    val px = with(scope) { 6.dp.toPx() }
-    val nx = (scope.size.width / px).toInt() + 1
-    val ny = (scope.size.height / px).toInt() + 1
-    for (y in 0..ny) {
-        for (x in 0..nx) {
-            scope.drawRect(
-                color = if ((x + y) % 2 == 0) Color(0xFFCCCCCC) else Color(0xFFF0F0F0),
-                topLeft = Offset(x * px, y * px),
-                size = androidx.compose.ui.geometry.Size(px, px),
-            )
-        }
-    }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    DotSlider(
+        value, onChange, range,
+        Modifier.fillMaxWidth().semantics { contentDescription = label; stateDescription = description },
+        thumbColor = thumb,
+        colorTrack = {
+            if (checker) Checkerboard(Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(if (rtl) stops.reversed() else stops)))
+        },
+    )
 }

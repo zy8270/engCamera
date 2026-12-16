@@ -37,6 +37,8 @@ import com.engcamera.watermark.TemplateFonts
 import com.engcamera.util.VideoWatermarker
 import com.engcamera.watermark.CollageRenderer
 import com.engcamera.watermark.WatermarkRenderer
+import com.engcamera.watermark.PhotoFooter
+import com.engcamera.data.FullScreenWatermark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -179,6 +181,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
 
     private val container = (app as EngCameraApp).container
     private val context = app
+    private var galleryPickJob: kotlinx.coroutines.Job? = null
+    private var collageFilesJob: kotlinx.coroutines.Job? = null
+    @Volatile private var collageSession = 0L
 
     /** 每日检查 GitHub Release 的结果（非空 = 有新版本，设置页展示更新提示 + 红点） */
     private val _updateInfo = MutableStateFlow<com.engcamera.update.UpdateInfo?>(null)
@@ -457,7 +462,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             _mediaVersion.collect { refreshLatest() }
         }
         // 拼图连拍缓存不跨进程（用户需求 2026-11-09）：启动即清上次残留
-        viewModelScope.launch(Dispatchers.IO) { clearCollageDir() }
+        queueCollageWork { clearCollageDir() }
         // 画质子流：只在画质相关字段变化时更新（设置抽屉订阅它而不是整份 ui）
         viewModelScope.launch {
             _ui.collect { s ->
@@ -982,10 +987,26 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         }
     }
 
+    /** 使用相机页已有的队列，避免切换模式时丢失未保存的拍摄、标注或拼图。 */
+    internal fun acceptGallery(uris: List<Uri>, collage: Boolean): Boolean {
+        val st = _ui.value
+        if (uris.isEmpty() || st.recording || st.capturing || st.confirming || st.collageMode ||
+            st.annotateWorking || st.annotateQueue.isNotEmpty() || galleryPickJob?.isActive == true) return false
+        if (collage) {
+            enterCollage()
+            onCollagePicked(uris, preview = true)
+        } else {
+            if (!st.annotating) toggleAnnotate()
+            onAnnotatePicked(uris)
+        }
+        return true
+    }
+
     /** 图片/视频选择完成：读宽高比（照片含 EXIF 旋转换算，视频含 rotation 元数据）入队 */
     fun onAnnotatePicked(uris: List<Uri>) {
         if (!_ui.value.annotating || uris.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
+        galleryPickJob?.cancel()
+        galleryPickJob = viewModelScope.launch(Dispatchers.IO) {
             val items = uris.mapNotNull { u ->
                 val isVideo = isVideoUri(u)
                 if (isVideo) annotateVideoItem(u) else annotatePhotoItem(u)
@@ -994,7 +1015,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                 _ui.update { it.copy(toast = I18n.t("图片读取失败")) }
                 return@launch
             }
-            _ui.update { it.copy(annotateQueue = items, annotateIndex = 0) }
+            ensureActive()
+            _ui.update {
+                if (!it.annotating) it else it.copy(annotateQueue = items, annotateIndex = 0,
+                    toast = if (items.size < uris.size) I18n.t("部分文件无法读取") else it.toast)
+            }
         }
     }
 
@@ -1211,33 +1236,22 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         } else {
             src
         }
-        val out = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        canvas.drawBitmap(upright, 0f, 0f, null)
-        // 添加水印模式锁定纵向（v226）：用原始状态（rotationDeg 不随量化重力角
-        // 替换），与该模式预览一致——横持手机保存也不会把水印转 90°
+        // 导入照片的画面已转正，在图内模式中保持原有的纵向锁定。
         val effective = watermark.value
-        // 防伪码（v0.6.16）：对未加水印/未批注的 upright 算指纹，再随水印一起烧录
         val importedValues = dynamic.value.copy(navigationFix = navigationFix)
-        val antiFakeCode = antiFakeCodeFor(effective, upright, importedValues)
-        WatermarkRenderer.drawOnCanvas(
-            canvas, upright.width, upright.height,
-            effective, importedValues, effective.rotationDeg, 0,
-            backdrop = upright,
-            gravityAnchor = true, // 待标注图片本身摆正显示，图片系=重力系，锚点直接落位
-            antiFakeCode = antiFakeCode,
-        )
-        upright.recycle()
-        // 标注最后画（盖在水印上，与预览层级一致）；无标注时返回原件不拷贝
-        val final = drawAnnotations(out, annotations, textItems)
-        MediaSaver.saveBitmap(context, final, treeUri = saveTreeUri(), projectName = currentProjectName())
-        if (final !== out) final.recycle()
-        out.recycle()
+        val out = renderPhoto(upright, effective, importedValues, 0, container.repository.fullScreenWatermark.value)
+        try {
+            annotateOutput(out, upright.height, annotations, textItems)
+            MediaSaver.saveBitmap(context, out, treeUri = saveTreeUri(), projectName = currentProjectName())
+        } finally {
+            upright.recycle()
+            out.recycle()
+        }
     }
 
     fun refreshLatest() {
         viewModelScope.launch(Dispatchers.IO) {
-            val latest = MediaSaver.queryOwnMedia(context).firstOrNull()
+            val latest = MediaSaver.queryLatestOwnMedia(context)
             _ui.update { it.copy(latestMedia = latest) }
         }
     }
@@ -1724,11 +1738,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            var annotated: Bitmap = photo
             try {
-                annotated = drawAnnotations(photo, st.annotations, st.textItems)
                 saveConfirmed(
-                    file, photo, annotated, confirmation.frameRotation,
+                    file, photo, confirmation.frameRotation,
                     target.state, confirmation.dynamic, target.name,
                     st.annotations, st.textItems,
                 )
@@ -1740,21 +1752,35 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                 file.delete()
                 _ui.update { it.copy(capturing = false, toast = I18n.t("保存失败：{msg}").replace("{msg}", t.message ?: "")) }
             } finally {
-                if (annotated !== photo) annotated.recycle()
                 photo.recycle()
             }
         }
     }
 
-    /** 把标注（笔画+文字元素）按全分辨率绘制到照片副本上（无标注返回原件不拷贝） */
-    private fun drawAnnotations(
-        photo: Bitmap,
+    /** 标注永远使用原照片坐标，不能因画布向下扩展而拉长或落到底栏上。 */
+    private fun annotateOutput(
+        output: Bitmap,
+        photoHeight: Int,
         annotations: List<CameraUiState.PhotoAnnotation>,
-        textItems: List<CameraUiState.TextItem> = emptyList(),
+        textItems: List<CameraUiState.TextItem>,
+    ) {
+        if (annotations.isEmpty() && textItems.isEmpty()) return
+        val canvas = Canvas(output)
+        canvas.clipRect(0, 0, output.width, photoHeight)
+        drawAnnotationsOn(canvas, output.width.toFloat(), photoHeight.toFloat(), annotations, textItems)
+    }
+
+    /** 快拍、确认和相册图片共用。原图只读，返回值归保存调用者所有。 */
+    private fun renderPhoto(
+        photo: Bitmap, state: WatermarkState, values: DynamicValues, frameRotation: Int, fs: FullScreenWatermark,
     ): Bitmap {
-        if (annotations.isEmpty() && textItems.isEmpty()) return photo
+        if (state.photoFooter) return PhotoFooter.append(photo, state, values, fs)
         val out = photo.copy(Bitmap.Config.ARGB_8888, true)
-        drawAnnotationsOn(Canvas(out), out.width.toFloat(), out.height.toFloat(), annotations, textItems)
+        WatermarkRenderer.drawOnCanvas(
+            Canvas(out), photo.width, photo.height, state, values, state.rotationDeg, frameRotation,
+            backdrop = photo, gravityAnchor = true, antiFakeCode = antiFakeCodeFor(state, photo, values),
+            fullScreenWatermark = fs,
+        )
         return out
     }
 
@@ -1837,7 +1863,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     private suspend fun saveConfirmed(
         tempFile: File,
         photo: Bitmap,
-        annotated: Bitmap,
         frameRotation: Int,
         wmState: WatermarkState,
         dyn: DynamicValues,
@@ -1848,60 +1873,43 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         // v0.6.63：图片水印也算水印（只剩图片字段时必须烧录）
         val noWatermark = !wmState.hasVisibleFields(wmState.navigationStamp(dyn))
         val takenAt = System.currentTimeMillis()
-        // 防伪码（v0.6.16）：photo 是未经水印/批注的原始画面——忽略水印、无视批注都由
-        // 这一点保证；防伪码本身在 drawOnCanvas 里画到右下角。手动码优先。
-        val antiFakeCode = antiFakeCodeFor(wmState, photo, dyn)
-        // 全屏水印的"保留一张无水印照片"（v0.6.62，用户需求 2026-12-08）
         val fs = container.repository.fullScreenWatermark.value
-        val keepClean = fs.enabled && fs.keepCleanCopy
-        fun burn(src: Bitmap, withFullScreen: Boolean = true): Bitmap {
-            val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(out)
-            canvas.drawBitmap(src, 0f, 0f, null)
-            WatermarkRenderer.drawOnCanvas(
-                canvas, src.width, src.height,
-                wmState, dyn, wmState.rotationDeg, frameRotation,
-                backdrop = src,
-                gravityAnchor = true,
-                antiFakeCode = antiFakeCode,
-                // 显式传：false 时跳过全屏平铺（其余水印/角标照画）
-                fullScreenWatermark = if (withFullScreen) fs else fs.copy(enabled = false),
-            )
-            return out
-        }
         val saveOriginal = container.repository.saveOriginal.value
         if (saveOriginal) {
             runCatching { MediaSaver.saveBitmap(context, photo, takenAt, treeUri = saveTreeUri(), projectName = pName) }
         }
-        if (noWatermark && antiFakeCode == null && !(wmState.marksEnabled && wmState.brandBadge) &&
-            !fs.enabled
-        ) {
-            // 水印全关且防伪码/品牌角标都关：成片=画面本身；存标注版一张（+可选原图）
-            MediaSaver.saveBitmap(context, annotated, takenAt + 1000, treeUri = saveTreeUri(), projectName = pName)
-            tempFile.delete()
-            return
-        }
-        val wmOnPhoto = burn(photo)
-        MediaSaver.saveBitmap(context, wmOnPhoto, takenAt + 1000, treeUri = saveTreeUri(), projectName = pName)
-        wmOnPhoto.recycle()
-        // 标注+水印版：先烧水印，再在**水印之上**画标注（与确认预览层级一致，用户拍板 2026-10-16）
         val hasAnnotations = anns.isNotEmpty() || texts.isNotEmpty()
-        if (hasAnnotations) {
-            val wmBase = burn(photo)
-            val overlay = drawAnnotations(wmBase, anns, texts)
-            MediaSaver.saveBitmap(context, overlay, takenAt + 2000, treeUri = saveTreeUri(), projectName = pName)
-            overlay.recycle()
-            if (wmBase !== overlay) wmBase.recycle()
-        }
-        // 多存一张「没有全屏水印」的成片（v0.6.62）：内容与主成片一致（有标注就连标注一起），
-        // 只少那层平铺底纹；时间戳取中间值，相册里排在主成片之后、原图之前。
-        // 语义按用户拍板「只要开了这个开关就保留两张」——不做"两张是否相同"的判断。
-        if (keepClean) {
-            val cleanBase = burn(photo, withFullScreen = false)
-            val clean = if (hasAnnotations) drawAnnotations(cleanBase, anns, texts) else cleanBase
-            MediaSaver.saveBitmap(context, clean, takenAt + 500, treeUri = saveTreeUri(), projectName = pName)
-            if (clean !== cleanBase) clean.recycle()
-            cleanBase.recycle()
+        val needsMark = !noWatermark || (wmState.marksEnabled && (wmState.antiFake || wmState.brandBadge)) || fs.enabled
+        if (!needsMark) {
+            // 确认页已退出，原图副本如需保存也已写完。不可变原图不能直接写入。
+            val only = if (hasAnnotations) photo.copy(Bitmap.Config.ARGB_8888, true) else photo
+            try {
+                annotateOutput(only, photo.height, anns, texts)
+                MediaSaver.saveBitmap(context, only, takenAt + 1000, treeUri = saveTreeUri(), projectName = pName)
+            } finally {
+                if (only !== photo) only.recycle()
+            }
+        } else {
+            val out = renderPhoto(photo, wmState, dyn, frameRotation, fs)
+            try {
+                MediaSaver.saveBitmap(context, out, takenAt + 1000, treeUri = saveTreeUri(), projectName = pName)
+                // 编码完成后才在同一成片上画标注，不重复分配和渲染另一张大图。
+                if (hasAnnotations) {
+                    annotateOutput(out, photo.height, anns, texts)
+                    MediaSaver.saveBitmap(context, out, takenAt + 2000, treeUri = saveTreeUri(), projectName = pName)
+                }
+            } finally {
+                out.recycle()
+            }
+            if (fs.enabled && fs.keepCleanCopy) {
+                val clean = renderPhoto(photo, wmState, dyn, frameRotation, fs.copy(enabled = false))
+                try {
+                    annotateOutput(clean, photo.height, anns, texts)
+                    MediaSaver.saveBitmap(context, clean, takenAt + 500, treeUri = saveTreeUri(), projectName = pName)
+                } finally {
+                    clean.recycle()
+                }
+            }
         }
         tempFile.delete()
     }
@@ -1929,59 +1937,37 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         // 品牌角标（v0.6.31）：默认开，必须算进守卫，否则全字段关闭时角标被跳过
         val badgeOn = marksOn && effective.brandBadge
         // 全屏水印（v0.6.55）：开着也要走烧录路径，否则全字段关闭时它会被跳过
-        val fullScreenOn = container.repository.fullScreenWatermark.value.enabled
+        val fs = container.repository.fullScreenWatermark.value
+        val fullScreenOn = fs.enabled
         if (noWatermark && !antiFakeOn && !badgeOn && !fullScreenOn) {
             MediaSaver.saveBitmap(context, upright, System.currentTimeMillis(), treeUri = saveTreeUri(), projectName = currentProjectName())
             upright.recycle()
             tempFile.delete()
             return
         }
-        // 水印版先存（占主文件名），开启"保存原图"时原图后存（同秒插入自动得 (1) 后缀），
-        // 保证系统相册与 app 相册里水印版都排在原图前（用户确认 2026-10-11）
-        val out = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        canvas.drawBitmap(upright, 0f, 0f, null)
-        // 防伪码（v0.6.16）：upright 未经水印/批注——忽略水印、无视批注都由此保证
-        val antiFakeCode = antiFakeCodeFor(effective, upright, capturedValues)
-        WatermarkRenderer.drawOnCanvas(
-            canvas, upright.width, upright.height,
-            effective, capturedValues, effective.rotationDeg, frameRotation,
-            backdrop = upright,
-            // 锚点为重力参照系：成片按方向元数据显示出来即重力系，直接落位不旋转
-            // （九宫格「下方」=成片物理下方，与持机方向无关）；水印块旋转仍按 frameRotation 补偿
-            gravityAnchor = true,
-            antiFakeCode = antiFakeCode,
-        )
-        // 双张保存（用户确认 2026-10-11 最终语义：水印图=最新=相册第一张，原图第二张）：
-        // ① 原图先插入占主文件名（系统相册实测把 (1) 排最前，维持该行为）
-        // ② 水印版 DATE_TAKEN 晚 1 秒（MIUI 未覆盖时间时按时间排也是水印在前）
         val takenAt = System.currentTimeMillis()
         val pName = currentProjectName()
-        if (container.repository.saveOriginal.value) {
-            runCatching { MediaSaver.saveBitmap(context, upright, takenAt, treeUri = saveTreeUri(), projectName = pName) }
+        try {
+            val out = renderPhoto(upright, effective, capturedValues, frameRotation, fs)
+            try {
+                if (container.repository.saveOriginal.value) {
+                    runCatching { MediaSaver.saveBitmap(context, upright, takenAt, treeUri = saveTreeUri(), projectName = pName) }
+                }
+                MediaSaver.saveBitmap(context, out, takenAt + 1000, treeUri = saveTreeUri(), projectName = pName)
+            } finally {
+                out.recycle()
+            }
+            if (fs.enabled && fs.keepCleanCopy) {
+                val clean = renderPhoto(upright, effective, capturedValues, frameRotation, fs.copy(enabled = false))
+                try {
+                    MediaSaver.saveBitmap(context, clean, takenAt + 500, treeUri = saveTreeUri(), projectName = pName)
+                } finally {
+                    clean.recycle()
+                }
+            }
+        } finally {
+            upright.recycle()
         }
-        MediaSaver.saveBitmap(context, out, takenAt + 1000, treeUri = saveTreeUri(), projectName = pName)
-        out.recycle()
-        // 多存一张「没有全屏水印」的成片（v0.6.62，用户需求 2026-12-08）：普通水印、
-        // 防伪码、品牌角标照画，只跳过全屏平铺那一层。时间戳取中间值 → 相册里排在
-        // 主成片**之前**、原图之后（带全屏水印的那张仍是这一组里最新的）
-        val fs = container.repository.fullScreenWatermark.value
-        if (fs.enabled && fs.keepCleanCopy) {
-            val clean = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
-            val cleanCanvas = Canvas(clean)
-            cleanCanvas.drawBitmap(upright, 0f, 0f, null)
-            WatermarkRenderer.drawOnCanvas(
-                cleanCanvas, upright.width, upright.height,
-                effective, capturedValues, effective.rotationDeg, frameRotation,
-                backdrop = upright,
-                gravityAnchor = true,
-                antiFakeCode = antiFakeCode,
-                fullScreenWatermark = fs.copy(enabled = false),
-            )
-            MediaSaver.saveBitmap(context, clean, takenAt + 500, treeUri = saveTreeUri(), projectName = pName)
-            clean.recycle()
-        }
-        upright.recycle()
         tempFile.delete()
     }
 
@@ -2179,6 +2165,15 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     /** 正在进行的拼图保存任务（取消按钮 cancel 它） */
     private var collageSaveJob: kotlinx.coroutines.Job? = null
 
+    // 相册直达拼图会在进入模式后立即复制图片，必须等旧缓存清理完成。
+    private fun queueCollageWork(work: suspend () -> Unit) {
+        val prior = collageFilesJob
+        collageFilesJob = viewModelScope.launch(Dispatchers.IO) {
+            prior?.join()
+            work()
+        }
+    }
+
     private fun clearCollageDir() {
         runCatching {
             collageDir.listFiles()?.forEach { it.delete() }
@@ -2189,7 +2184,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     fun enterCollage() {
         val st = _ui.value
         if (st.recording || st.capturing || st.collageCapturing) return
-        viewModelScope.launch(Dispatchers.IO) { clearCollageDir() }
+        queueCollageWork { clearCollageDir() }
         collageSeq = 0L
         setVideoMode(false)
         _ui.update {
@@ -2206,6 +2201,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
 
     /** 退出拼图模式（丢弃连拍缓存）。UI 侧负责二次确认（有照片时） */
     fun exitCollage() {
+        collageSession++
         _ui.update {
             it.copy(
                 collageMode = false,
@@ -2216,7 +2212,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                 collageProgress = null,
             )
         }
-        viewModelScope.launch(Dispatchers.IO) { clearCollageDir() }
+        queueCollageWork { clearCollageDir() }
     }
 
     fun setCollagePreviewOpen(open: Boolean) {
@@ -2311,21 +2307,24 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
      * 相册图**不烧水印**（用户明确要求：相册里什么样拼图里就什么样），
      * 所以只把文件拷进 collage 缓存目录 + 读尺寸，watermark/dynamic 存当前值占位。
      */
-    fun onCollagePicked(uris: List<Uri>) {
+    fun onCollagePicked(uris: List<Uri>, preview: Boolean = false) {
         val st = _ui.value
-        if (!st.collageMode || st.collageSaving || uris.isEmpty()) return
+        if (!st.collageMode || st.collageSaving || st.collageCapturing || uris.isEmpty()) return
+        val session = collageSession
         _ui.update {
             it.copy(
+                collageCapturing = true,
                 toast = I18n.t("正在导入 {n} 张图片…").replace("{n}", "${uris.size}"),
             )
         }
         // 占位值：相册图不渲染水印，但 CollageItem 字段非空，存一份当前状态即可
         val placeholderWatermark = effectiveWatermark.value
         val placeholderDynamic = dynamic.value
-        viewModelScope.launch(Dispatchers.IO) {
+        queueCollageWork {
             val added = mutableListOf<com.engcamera.data.CollageItem>()
             var failed = 0
             uris.forEach { uri ->
+                if (session != collageSession) return@queueCollageWork
                 runCatching {
                     val seq = ++collageSeq
                     val dest = File(collageDir, String.format(Locale.US, "g_%04d.%s", seq, extOf(uri)))
@@ -2353,12 +2352,16 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                     failed++
                 }
             }
+            if (session != collageSession) return@queueCollageWork
             if (added.isEmpty()) {
-                _ui.update { it.copy(toast = I18n.t("图片读取失败")) }
-                return@launch
+                _ui.update { it.copy(collageCapturing = false, toast = I18n.t("图片读取失败")) }
+                return@queueCollageWork
             }
             _ui.update { s ->
+                if (session != collageSession || !s.collageMode) return@update s
                 s.copy(
+                    collageCapturing = false,
+                    collagePreviewOpen = preview || s.collagePreviewOpen,
                     collageItems = s.collageItems + added,
                     toast = if (failed > 0) {
                         I18n.t("已添加 {n} 张，{f} 张读取失败")

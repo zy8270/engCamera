@@ -20,10 +20,12 @@ data class PhotoConfirmation(
             ?: return ProjectGroupEntry(originalProjectId, "", original)
         // 原工程保持快门时的布局，新工程应用自己的位置和方向。手动拖放只对本张优先。
         val pose = if (project.id == originalProjectId) original else project.state
+        // 从图外返回九宫格时，使用本次点选的位置，不能还原快门时隐藏的旧锚点。
+        val position = if (pose.photoFooter && !project.state.photoFooter) project.state else pose
         return project.copy(
             state = project.state.copy(
-                anchorX = draggedAnchor?.first ?: pose.anchorX,
-                anchorY = draggedAnchor?.second ?: pose.anchorY,
+                anchorX = draggedAnchor?.first ?: position.anchorX,
+                anchorY = draggedAnchor?.second ?: position.anchorY,
                 rotationDeg = if (pose.followGravity) roll.toFloat() else pose.rotationDeg,
                 followGravity = pose.followGravity,
             ),
@@ -32,6 +34,7 @@ data class PhotoConfirmation(
 
     fun drag(groups: ProjectGroups, dx: Float, dy: Float): PhotoConfirmation {
         val displayed = resolve(groups).state
+        if (displayed.photoFooter) return this
         return copy(
             draggedAnchor = (displayed.anchorX + dx).coerceIn(0f, 1f) to
                 (displayed.anchorY + dy).coerceIn(0f, 1f),

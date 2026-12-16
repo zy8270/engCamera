@@ -34,6 +34,7 @@ internal fun EditorDialog(
     title: @Composable () -> Unit,
     text: @Composable () -> Unit,
     confirmButton: @Composable () -> Unit,
+    compact: Boolean = false,
 ) {
     val dismiss by rememberUpdatedState(onDismissRequest)
     Dialog(
@@ -50,16 +51,16 @@ internal fun EditorDialog(
                 color = AlertDialogDefaults.containerColor,
                 tonalElevation = AlertDialogDefaults.TonalElevation,
             ) {
-                Column(Modifier.padding(24.dp)) {
+                Column(Modifier.padding(if (compact) 16.dp else 24.dp)) {
                     CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.titleContentColor) {
                         ProvideTextStyle(MaterialTheme.typography.headlineSmall, title)
                     }
-                    Box(Modifier.weight(1f, fill = false).fillMaxWidth().padding(top = 16.dp)) {
+                    Box(Modifier.weight(1f, fill = false).fillMaxWidth().padding(top = if (compact) 10.dp else 16.dp)) {
                         CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.textContentColor) {
                             ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
                         }
                     }
-                    Box(Modifier.align(Alignment.End).padding(top = 16.dp)) {
+                    Box(Modifier.align(Alignment.End).padding(top = if (compact) 10.dp else 16.dp)) {
                         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) {
                             ProvideTextStyle(MaterialTheme.typography.labelLarge, confirmButton)
                         }

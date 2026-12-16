@@ -171,7 +171,7 @@ data class WatermarkStyle(
     val shadowAlpha: Float = 1f,             // 阴影透明度 0~1（默认 100%，用户拍板 2026-10-16）
     val shadowOffsetY: Float = 1f,           // 阴影垂直偏移倍数（1=旧效果）
     // ---- v159 位置字段经纬度开关 ----
-    val showLatLng: Boolean = false,         // 位置文本显示尾部经纬度括号段（默认关，用户拍板 2026-10-16）
+    val showLatLng: Boolean = false,         // 显示独立的经纬度行
     // ---- v249 今日·打卡/打卡1 椭圆放射阴影（模板选项拉杆；默认值用户拍板 2026-10-31 v251） ----
     val softShadowW: Float = 0.5f,           // 阴影长轴半径 = 内容长边 × 此倍率
     val softShadowH: Float = 0.5f,           // 阴影短轴半径 = 内容短边 × 此倍率
@@ -228,6 +228,10 @@ data class WatermarkStyle(
      * 只对全 CJK 地址生效（拉丁地址继续用 ", "）。
      */
     val addressDotSep: Boolean = false,
+    /** 空值沿用模板初始样式。手动选定的坐标设置在同一工程的普通模板间继承。 */
+    val coordinateStyle: CoordinateStyle? = null,
+    /** 仅在照片扩展底栏中使用的底色，保持 JPEG 成片与编辑预览一致。 */
+    val photoFooterColor: Long = 0xFF202831L,
 )
 
 /**
@@ -247,15 +251,8 @@ fun weatherEmojiPrefix(text: String): String = when {
     else -> ""
 }
 
-/**
- * 去掉位置文本尾部的经纬度括号段（"显示经纬度"开关关闭时用）。
- * 仅剥离 "(lat, lng)" 形式的尾段；纯经纬度兜底文本（无地址时的 "lat, lng"）保留不动，
- * 避免无地址场景下位置字段被清空。
- */
-fun stripLatLng(text: String): String {
-    val stripped = text.replace(Regex("\\s*[（(][-+0-9.,\\s]+[)）]\\s*$"), "")
-    return stripped.ifBlank { text }
-}
+/** 拼图标题去除旧式尾部坐标。若原文只有坐标，继续按原先的兜底约定展示。 */
+fun stripLatLng(text: String): String = addressWithoutCoordinates(text).ifBlank { text }
 
 /**
  * 动态值占位符本地化：LocationSource 输出的"未获取定位"/"定位中…"是中文原文，
@@ -336,6 +333,8 @@ data class WatermarkState(
      * 只在「使用了自定义图片」时由编辑器拉杆控制；文字角标不受影响。
      */
     val brandBadgeScale: Float = 1f,
+    /** 照片的第十个位置。保留原锚点给录像及旧版模板，旧工程默认在图内。 */
+    val photoFooter: Boolean = false,
 )
 
 /**

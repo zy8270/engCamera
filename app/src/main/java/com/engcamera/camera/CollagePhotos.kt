@@ -11,6 +11,7 @@ import com.engcamera.util.AntiCounterfeit
 import com.engcamera.util.MediaSaver
 import com.engcamera.watermark.CollageRenderer
 import com.engcamera.watermark.WatermarkRenderer
+import com.engcamera.watermark.PhotoFooter
 import kotlin.math.roundToInt
 
 /** 预览和导出共用的照片处理。预览缓存缩略图，导出每画完一格就释放。 */
@@ -27,19 +28,23 @@ internal object CollagePhotos {
         item: CollageItem,
         image: Bitmap,
         blur: Boolean,
-        code: () -> String? = {
-            item.watermark.antiFakeCode.trim().takeIf { it.length == AntiCounterfeit.LENGTH }
-                ?: AntiCounterfeit.PLACEHOLDER
-        },
+        code: (() -> String?)? = null,
     ): Photo {
         // 模糊背景必须取自烧水印之前的照片。
         val background = if (blur) runCatching { blurForFill(image) }.getOrNull() else null
         try {
+            if (!item.fromGallery && item.watermark.photoFooter) {
+                val extended = PhotoFooter.append(image, item.watermark, item.dynamic, previewCode = code == null)
+                image.recycle()
+                return Photo(extended, background)
+            }
             if (!item.fromGallery) {
                 WatermarkRenderer.drawOnCanvas(
                     Canvas(image), image.width, image.height,
                     item.watermark, item.dynamic, item.rotationDeg, item.frameRotation,
-                    backdrop = image, gravityAnchor = true, antiFakeCode = code(),
+                    backdrop = image, gravityAnchor = true, antiFakeCode = if (code != null) code() else
+                        item.watermark.antiFakeCode.trim().takeIf { it.length == AntiCounterfeit.LENGTH }
+                            ?: AntiCounterfeit.PLACEHOLDER,
                 )
             }
             return Photo(image, background)

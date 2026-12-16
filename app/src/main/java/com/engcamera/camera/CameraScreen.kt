@@ -81,7 +81,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
+import com.engcamera.ui.ValueSliderRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -127,6 +127,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -173,6 +174,8 @@ import com.engcamera.ui.ProjectGroupGlyph
 import com.engcamera.ui.theme.ChromeScrim
 import com.engcamera.ui.theme.LocalAppDarkTheme
 import com.engcamera.watermark.WatermarkOverlay
+import com.engcamera.watermark.LivePhotoFrame
+import com.engcamera.watermark.rememberPhotoFooter
 import com.engcamera.i18n.I18n
 
 /** 模式切换胶囊高度：与两侧「工程组 / 画质入口」按钮对齐（Icon 22dp + padding 8dp×2）。
@@ -601,6 +604,13 @@ fun CameraScreen(
             val previewView = remember {
                 PreviewView(context).apply {
                     scaleType = PreviewView.ScaleType.FILL_CENTER
+                    // CameraX 在 TextureView 上缩放 4:3 流时，左右可超出 9:16。
+                    // 原生视图和 Compose 照片盒都按本次布局尺寸裁切，不修改传感器或成片比例。
+                    clipChildren = true
+                    clipToPadding = true
+                    addOnLayoutChangeListener { view, l, t, r, b, _, _, _, _ ->
+                        view.clipBounds = android.graphics.Rect(0, 0, r - l, b - t)
+                    }
                     // TextureView 模式：避免 SurfaceView 在快速导航销毁时撕裂窗口
                     // 导致整个 Activity 停止绘制（真机复现：编辑器快速连点保存后整屏黑）
                     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -1005,10 +1015,12 @@ fun CameraScreen(
                 swipeScope.launch { editorFraction.animateTo(0f, tween(200)) }
             }
             val live = !ui.annotating && !ui.confirming
+            val below = live && effective.photoFooter && !ui.videoMode && !ui.recording
             CameraViewportLayout(
                 modifier = panelSwipes,
                 ratio = ui.frameRatio,
-                live = live,
+                // 底栏与照片整体放进两栏之间，长画幅的二维码也不会缩到快门后面。
+                live = live && !below,
                 onBottomBarPositioned = { y -> bottomBarTop.floatValue = y.toFloat() },
                 topBar = {
                     // 顶部控制条：闪光灯左、设置右；图标角度随重力，位置不变
@@ -1167,32 +1179,38 @@ fun CameraScreen(
                         } else {
                             effective to dynamic
                         }
-                        PreviewArea(
-                            modifier = Modifier.fillMaxSize(),
-                            previewView = previewView,
-                            vm = vm,
-                            effective = previewState,
-                            dynamic = previewDynamic,
-                            ui = ui,
-                            rot = rot,
-                            onOpenEditor = {
-                                // 同上：跳转动作时截帧（dispose 里截太晚）
-                                EditorBackdrop.capture(previewView, mirrored = previewFlip)
-                                openEditorPanel()
-                            },
-                            gridLines = gridLines,
-                            levelGauge = levelGauge,
-                            levelRoll = { levelRollState.value },
-                            mirrored = previewFlip,
-                            // 相机重新拉起期间顶住取景器（v0.6.61）：复用进编辑器时截的
-                            // 那一帧（与编辑器顶部预览同源），拷出的副本由本页自己回收
-                            frozenFrame = frozenFrame,
-                            // 图片水印选中态提升到页根（v0.6.65）：点屏幕任意位置都能收起
-                            selectedImageId = selectedImageId,
-                            onSelectImage = { selectedImageId = it },
-                            onImageTouch = { imageTouchGuard.value = true },
-                            onWatermarkTouch = { watermarkTouchGuard.value = true },
-                        )
+                        val editWatermark = {
+                            EditorBackdrop.capture(previewView, mirrored = previewFlip)
+                            openEditorPanel()
+                        }
+                        val ar = ui.frameRatio.portraitAspect
+                        val footer = if (below) rememberPhotoFooter(
+                            previewState, previewDynamic, if (rot % 180 == 0) ar else 1f / ar,
+                        ) else null
+                        LivePhotoFrame(ar, rot, below, footer, editWatermark) {
+                            PreviewArea(
+                                modifier = Modifier.fillMaxSize(),
+                                previewView = previewView,
+                                vm = vm,
+                                effective = previewState,
+                                dynamic = previewDynamic,
+                                ui = ui,
+                                rot = rot,
+                                onOpenEditor = editWatermark,
+                                gridLines = gridLines,
+                                levelGauge = levelGauge,
+                                levelRoll = { levelRollState.value },
+                                mirrored = previewFlip,
+                                // 相机重新拉起期间顶住取景器（v0.6.61）：复用进编辑器时截的
+                                // 那一帧（与编辑器顶部预览同源），拷出的副本由本页自己回收
+                                frozenFrame = frozenFrame,
+                                // 图片水印选中态提升到页根（v0.6.65）：点屏幕任意位置都能收起
+                                selectedImageId = selectedImageId,
+                                onSelectImage = { selectedImageId = it },
+                                onImageTouch = { imageTouchGuard.value = true },
+                                onWatermarkTouch = { watermarkTouchGuard.value = true },
+                            )
+                        }
                     }
                 },
                 controls = {
@@ -1661,7 +1679,7 @@ private fun RecordingScreenSaver(seconds: Int) {
 
 /** 设置抽屉：从右侧滑出（约 4/5 屏宽），收纳与拍摄行为相关的设置项 */
 @Composable
-private fun SettingsDrawer(
+internal fun SettingsDrawer(
     visible: Boolean,
     vm: CameraViewModel,
     frameRatio: FrameRatio,
@@ -1872,7 +1890,7 @@ private fun SettingsDrawer(
             // - 抽屉自己在跟手平移，它的 pointerInput 读到的是局部坐标，节点动、
             //   手指不动也会产生位移 → 进度自激抖动
             // - 并列的浮层会被抽屉挡住命中（兄弟节点按绘制顺序从上往下命中测试）
-            // 外层是父节点，Initial pass 一定先拿到事件，坐标也是稳定的屏幕系。
+            // 外层提供稳定的屏幕坐标，Main 阶段让滑杆先处理拖动。
             //
             // ⚠ v0.6.60 重大修复：**必须用条件 Modifier**，不能在 lambda 里 `if (!visible) return`。
             // Compose 里只要节点挂了 pointerInput，它就进入命中测试路径，成为**最上层的命中目标**；
@@ -1886,7 +1904,7 @@ private fun SettingsDrawer(
                         awaitEachGesture {
                             val down = awaitFirstDown(
                                 requireUnconsumed = false,
-                                pass = PointerEventPass.Initial,
+                                pass = PointerEventPass.Main,
                             )
                             if (down.position.x < drawerLeft) return@awaitEachGesture
                             var totalX = 0f
@@ -1894,9 +1912,10 @@ private fun SettingsDrawer(
                             var decided = false
                             var horizontal = false
                             while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val event = awaitPointerEvent(PointerEventPass.Main)
                                 val ch = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!ch.pressed) break
+                                // 数值往右调时不应带动设置抽屉一起关闭。
+                                if (!ch.pressed || (!horizontal && ch.isConsumed)) break
                                 totalX += ch.position.x - ch.previousPosition.x
                                 totalY += ch.position.y - ch.previousPosition.y
                                 if (!decided &&
@@ -2121,29 +2140,12 @@ private fun SettingsDrawer(
                         onChange = { vm.setFollowGravity(it) },
                     )
                     Disclosure(!watermark.followGravity) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                I18n.t("固定旋转角"),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Slider(
-                                value = watermark.rotationDeg,
-                                enabled = !watermark.followGravity,
-                                onValueChange = { vm.setRotationDeg(it) },
-                                valueRange = -180f..180f,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "${watermark.rotationDeg.roundToInt()}°",
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
+                        ValueSliderRow(
+                            label = I18n.t("固定旋转角"),
+                            valueText = "${watermark.rotationDeg.roundToInt()}°",
+                            value = watermark.rotationDeg, range = -180f..180f,
+                            enabled = !watermark.followGravity, onValueChange = { vm.setRotationDeg(it) },
+                        )
                     }
                     // 取景器截帧背景（用户拍板 2026-10-16，默认开）
                     SettingsSwitchRow(
@@ -2159,28 +2161,7 @@ private fun SettingsDrawer(
                     toggle(SettingsGroup.ZOOM)
                 }
                 SettingsGroupBody(expandedGroup == SettingsGroup.ZOOM) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            I18n.t("默认倍率"),
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            String.format(Locale.US, "%.1f×", defaultZoom),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Slider(
-                        value = defaultZoom,
-                        // 连续拖动、按 0.1× 取整（不用 steps：74 个刻度会把轨道画成一排点）
-                        onValueChange = { vm.setDefaultZoom((it * 10f).roundToInt() / 10f) },
-                        valueRange = 0.5f..8f,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    DefaultZoomSlider(defaultZoom) { vm.setDefaultZoom(it) }
                     Text(
                         I18n.t("相机启动时自动缩放到该倍率"),
                         style = MaterialTheme.typography.bodySmall,
@@ -2887,15 +2868,15 @@ private fun PreviewArea(
                 }
             },
     ) {
-        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize().clipToBounds())
         // 相机重新拉起期间用冻结帧顶住（v0.6.61）：从编辑器返回的瞬间相机还没出帧，
         // 直接露 PreviewView 会黑一下。冻结帧就是进编辑器时截的那一帧（与编辑器顶部
-        // 预览同源，取景框比例未变），直接铺满即可——视觉上"画面没动过"，实际相机在下面拉起
+        // 预览同源），切换比例时同样居中裁切，避免把 3:4 冻结帧横向挤进 9:16。
         frozenFrame?.takeIf { !it.isRecycled }?.let { frame ->
             Image(
                 bitmap = frame.asImageBitmap(),
                 contentDescription = null,
-                contentScale = ContentScale.FillBounds,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -2931,7 +2912,7 @@ private fun PreviewArea(
             }
         }
         // 比例变化后水印的拖动手势要使用新画布尺寸，保留同一个 PreviewView。
-        androidx.compose.runtime.key(ui.frameRatio) {
+        if (!effective.photoFooter || ui.videoMode || ui.recording) androidx.compose.runtime.key(ui.frameRatio) {
             WatermarkOverlay(
                 state = effective,
                 dynamic = dynamic,
@@ -3332,8 +3313,13 @@ private fun AnnotateArea(
         }
         val backdropProvider = remember { { annotateBackdrop } }
         // 水印块包围盒（WatermarkOverlay 上报，长按命中判定用）
-        var wmBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        val below = watermark.photoFooter && item?.isVideo != true
+        val footer = if (below) rememberPhotoFooter(
+            watermark, dynamic.copy(navigationFix = item?.navigationFix), item?.aspect ?: .75f,
+        ) else null
+        var wmBounds by remember(below) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         AnnotationFrame(
+            footer = footer,
             hasPhoto = item != null,
             photoAr = item?.aspect ?: (3f / 4f),
             ui = ui,
@@ -3383,7 +3369,7 @@ private fun AnnotateArea(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                WatermarkOverlay(
+                if (!below) WatermarkOverlay(
                     state = watermark,
                     dynamic = dynamic.copy(navigationFix = cur.navigationFix),
                     rotationDeg = watermark.rotationDeg,
@@ -3474,7 +3460,13 @@ private fun AnnotateArea(
             // 其余区域落到「+」的选图层）。同步锁定纵向，拖动不旋回重力系。
             // 内缩与灰框一致（10dp padding+3dp 边框）：底部锚点的水印随框缩小
             // 落回框内，不压边框（用户反馈 2026-10-17）
-            WatermarkOverlay(
+            if (below) {
+                footer?.let {
+                    Image(it.asImageBitmap(), I18n.t("照片下方的水印"),
+                        Modifier.align(Alignment.BottomCenter).padding(13.dp).fillMaxWidth().clickable(onClick = onOpenEditor),
+                        contentScale = ContentScale.FillWidth)
+                }
+            } else WatermarkOverlay(
                 state = watermark,
                 dynamic = dynamic.copy(navigationFix = null),
                 rotationDeg = watermark.rotationDeg,
@@ -4590,4 +4582,12 @@ private fun ThemeModeSelector(
 internal fun mirrorBitmap(src: android.graphics.Bitmap): android.graphics.Bitmap {
     val m = android.graphics.Matrix().apply { preScale(-1f, 1f) }
     return android.graphics.Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+}
+
+@Composable
+internal fun DefaultZoomSlider(value: Float, onChange: (Float) -> Unit) {
+    ValueSliderRow(
+        label = I18n.t("默认倍率"), valueText = String.format(Locale.US, "%.1f×", value),
+        value = value, range = 0.5f..8f, onValueChange = { onChange((it * 10f).roundToInt() / 10f) },
+    )
 }

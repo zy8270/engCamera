@@ -120,13 +120,14 @@ internal fun ConfirmArea(
         val groups by vm.projects.collectAsState()
         val displayed = remember(confirmation, groups) { confirmation.resolve(groups).state }
         // 水印块包围盒用于标注时长按命中。切组时清掉上一组的触摸区域。
-        var wmBounds by remember(groups.current, displayed.templateId) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        var wmBounds by remember(groups.current, displayed.templateId, displayed.photoFooter) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         // 采样 provider 必须实例稳定：拖动水印时 ui 逐帧更新，内联 lambda 每次重组
         // 都是新实例会让玻璃渲染管线逐帧重启（v232 同 WatermarkOverlay 管线重构）
         val photoProvider = remember(photo) { { photo } }
         AnnotationFrame(
             hasPhoto = photo != null && !photo.isRecycled,
             photoAr = photoAr,
+            footer = com.engcamera.watermark.rememberPhotoFooter(displayed, confirmation.dynamic, photoAr),
             ui = ui,
             vm = vm,
             modifier = Modifier.fillMaxSize(),
@@ -151,7 +152,7 @@ internal fun ConfirmArea(
                 // 水印回到照片正下方）；缩放基准取短边（横拍成片宽=长边，与烧录
                 // minOf(w,h) 一致，否则预览比成片大）。长按水印块可拖动改位（v232，
                 // 保存用它烧录；拖动期间玻璃卡经轮询按新位置重渲采样）
-                com.engcamera.watermark.WatermarkOverlay(
+                if (!displayed.photoFooter) com.engcamera.watermark.WatermarkOverlay(
                     state = displayed,
                     dynamic = confirmation.dynamic,
                     rotationDeg = displayed.rotationDeg + confirmation.frameRotation,
@@ -187,6 +188,7 @@ internal fun AnnotationFrame(
     modifier: Modifier = Modifier,
     // 拍照确认时白框、照片与手势层同尺寸。导入页保留独立的 3:4 画框。
     fitFrameToPhoto: Boolean = false,
+    footer: android.graphics.Bitmap? = null,
     // false=框内用主题底色（添加水印空态：+与提示文字在格子上可读性差，v226），
     // true=PS 式透明格（默认）
     showChecker: Boolean = true,
@@ -209,6 +211,8 @@ internal fun AnnotationFrame(
     // 导入页的白框内底色=PS 式透明格子（v221）：照片未铺满的留空区（横拍上下留白）
     // 不再是纯黑——纯黑会被误读成可标注区域；日间灰白格、夜间贴近主题底色的
     // 暗格。照片铺满/放大后格子被完全盖住，与"图层透明区"语义一致
+    val footerRatio = if (footer == null) 0f else footer.height.toFloat() / footer.width
+    val compositeAr = if (footer == null) photoAr else 1f / (1f / photoAr + footerRatio)
     val darkTheme = LocalAppDarkTheme.current
     val checkerBase = if (darkTheme) Color(0xFF171A1F) else Color.White
     val checkerAlt = if (darkTheme) Color(0xFF22262D) else Color(0xFFCCCCCC)
@@ -223,7 +227,7 @@ internal fun AnnotationFrame(
     BoxWithConstraints(
         modifier
             .padding(10.dp)
-            .then(if (fitFrameToPhoto) Modifier.fitConfirmationPhoto(photoAr) else Modifier)
+            .then(if (fitFrameToPhoto) Modifier.fitConfirmationPhoto(compositeAr) else Modifier)
             // clip 先于 border 且同半径（v231 修四角溢出）：内容裁到外缘曲线，描边
             // （向内 3dp、画在上层）恰好盖住 [内缘..外缘] 环带——照片角不会露出
             // 描边内缘之外（旧序 border→clip(10dp) 会留 1dp 角缝）
@@ -257,19 +261,9 @@ internal fun AnnotationFrame(
             val frameH = constraints.maxHeight.toFloat()
             // 照片盒：真实比例、容纳于白框内（一边贴满、居中）；标注/水印/
             // 文字/手势的坐标系全以此为准（归一化=照片系，与烧录一致）
-            val parentW: Float
-            val parentH: Float
-            if (fitFrameToPhoto) {
-                // 外框已经按照片比例取整。再次换算会令部分分辨率多出一行空像素。
-                parentW = frameW
-                parentH = frameH
-            } else if (frameW / frameH > photoAr) {
-                parentH = frameH
-                parentW = frameH * photoAr
-            } else {
-                parentW = frameW
-                parentH = frameW / photoAr
-            }
+            val parentW = if (fitFrameToPhoto) frameW else minOf(frameW, frameH * compositeAr)
+            val stripH = (parentW * footerRatio).roundToInt().toFloat()
+            val parentH = if (fitFrameToPhoto) (frameH - stripH).coerceAtLeast(1f) else parentW / photoAr
             // 触摸事件只追加采样点，落笔结束时再交付不可变快照，避免长笔画反复复制整条轨迹。
             val live = remember(ui.annotationTool, ui.annotationColor) { mutableStateListOf<Offset>() }
             val isTextTool = ui.annotationTool == 3
@@ -289,11 +283,22 @@ internal fun AnnotationFrame(
                         translationY = pan.y
                     },
             ) {
+                // 底栏跟随整张照片缩放，但不进入原图标注和手势坐标系。
+                if (footer != null) {
+                    Image(
+                        bitmap = footer.asImageBitmap(), contentDescription = I18n.t("照片下方的水印"),
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier.align(Alignment.Center).graphicsLayer { translationY = parentH / 2f }
+                            .requiredSize(with(LocalDensity.current) { DpSize(parentW.toDp(), stripH.toDp()) })
+                            .clickable { onEditWatermark?.invoke() },
+                    )
+                }
                 // 照片盒（真实比例、白框内居中）：缩放容器满框、内容照片比例，
                 // 中心重合 → 均匀缩放对两者同锚
                 Box(
                     Modifier
                         .align(Alignment.Center)
+                        .then(if (footer != null) Modifier.graphicsLayer { translationY = -stripH / 2f } else Modifier)
                         // v0.6.58：照片盒也要裁剪——全屏水印平铺在旋转坐标系里铺，
                         // 不裁剪会溢出照片范围（尤其是横拍时照片盒比白框矮）
                         .clipToBounds()
@@ -671,6 +676,9 @@ internal fun AnnotationFrame(
                 Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
+                    .then(if (footer == null) Modifier else Modifier.graphicsLayer {
+                        translationY = -minOf(stripH, (frameH - size.height).coerceAtLeast(0f))
+                    })
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,

@@ -2,7 +2,7 @@ package com.engcamera.data
 
 /**
  * 内置水印模板库。
- * 原生 13 款：WatermarkRenderer 按 style.layout 绘制，拍照零额外开销；
+ * 原生 15 款：WatermarkRenderer 按 style.layout 绘制，拍照零额外开销；
  * 网页 2 款：完整 HTML/CSS，WebView 离线渲染成位图（导入的用户模板同机制）。
  */
 object TemplatePresets {
@@ -233,7 +233,7 @@ object TemplatePresets {
             name = "今日·打卡2",
             // 参考图（用户提供 2026-12-08）：无卡片无徽标——备注独占最上方一行，
             // 左侧一根黄色竖条贯「时间 / 地点 / 经纬度」三行，白字 + 文字投影。
-            // 经纬度恒显示为独立一行（模板固定版式，不受「显示经纬度」开关控制）；
+            // 经纬度单独一行，默认显示，沿用用户已选格式和开关。
             // 地址层级之间用「 · 」分隔（用户要求"区和位置之间、省和市之间都要用点隔开"）
             style = style("TODAY_CLOCK2") {
                 copy(

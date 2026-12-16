@@ -1087,6 +1087,9 @@ class WatermarkRepository(private val context: Context) {
                     // 切模板必须保留，否则每换一次模板就得重设一遍
                     addressOrder = cur.style.addressOrder,
                     addressHidden = cur.style.addressHidden,
+                    coordinateStyle = cur.style.coordinateStyle ?: tpl.style.coordinateStyle,
+                    photoFooterColor = cur.style.photoFooterColor,
+                    showLatLng = if (cur.style.coordinateStyle != null) cur.style.showLatLng else tpl.style.showLatLng,
                     // 时间格式（v0.6.18）：目标模板有专属默认（马克·工程=带星期、
                     // 工程白=点分）就用它，否则沿用用户当前选择（普通模板之间切换不丢设置）
                     timeFormat = com.engcamera.util.TimeFormat.defaultFor(tpl.style.layout)
@@ -1246,6 +1249,7 @@ class WatermarkRepository(private val context: Context) {
         fun defaults(old: WatermarkState) = WatermarkState(
             anchorX = old.anchorX,
             anchorY = old.anchorY,
+            photoFooter = old.photoFooter,
             rotationDeg = old.rotationDeg,
             followGravity = old.followGravity,
         )
@@ -1302,6 +1306,7 @@ class WatermarkRepository(private val context: Context) {
                     templateId = tpl.id,
                     anchorX = cur.anchorX,
                     anchorY = cur.anchorY,
+                    photoFooter = cur.photoFooter,
                     rotationDeg = cur.rotationDeg,
                     followGravity = cur.followGravity,
                     fields = mergeImages(snap.fields.filter { it.type.isText }) +
@@ -1448,6 +1453,7 @@ class WatermarkRepository(private val context: Context) {
 
 /** 简单服务定位器，避免引入 DI 框架 */
 class AppContainer(context: Context) {
+    internal val galleryIndex by lazy { com.engcamera.gallery.GalleryIndex(context.applicationContext) }
     val repository = WatermarkRepository(context)
     val locationSource = com.engcamera.location.LocationSource(context, repository.state)
 

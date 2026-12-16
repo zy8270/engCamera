@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -197,10 +198,15 @@ class MainActivity : ComponentActivity() {
                             onOpenEditor = { open(Routes.EDITOR) },
                         )
                     }
-                    composable(Routes.GALLERY) {
+                    composable(Routes.GALLERY) { galleryEntry ->
+                        val cameraEntry = remember(galleryEntry) { navController.getBackStackEntry(Routes.CAMERA) }
+                        val camera = viewModel<com.engcamera.camera.CameraViewModel>(cameraEntry)
                         GalleryScreen(
-                            onBack = { debouncedPop() },
-                            onGoShoot = { debouncedPop() },
+                            onBack = { if (navController.currentBackStackEntry == galleryEntry) debouncedPop() },
+                            onEdit = { uris, collage ->
+                                navController.currentBackStackEntry == galleryEntry &&
+                                    camera.acceptGallery(uris, collage) && navController.popBackStack()
+                            },
                         )
                     }
                     composable(Routes.EDITOR) {

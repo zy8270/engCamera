@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.68/engCamera-v0.6.68-365.apk">⬇️ Download v0.6.68 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.69/engCamera-v0.6.69-371.apk">⬇️ Download v0.6.69 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -16,9 +16,25 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.68 · 365** · 2026-12-15 · [engCamera-v0.6.68-365.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.68/engCamera-v0.6.68-365.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.69 · 371** · 2026-12-17 · [engCamera-v0.6.69-371.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.69/engCamera-v0.6.69-371.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.68
+## Using v0.6.69
+
+**Need to hand off today’s photos by job site?** Tap the camera thumbnail, choose **Photos**, then filter by **Projects**. Tap the circle beside a date to select the day. Under **More**, choose **Export by project and date** and pick a folder. The app copies the files and leaves the originals in place.
+
+| Filter by project and day | Select a range | Inspect a photo |
+| --- | --- | --- |
+| ![Gallery with date groups and media filters](screenshots/相册浏览.webp) | ![Seven selected items and batch actions](screenshots/相册多选.webp) | ![Photo viewer with time and file details](screenshots/相册大图.webp) |
+
+**Keep a nameplate or meter reading in full view.** Tap the watermark, open **Template options → Position** and select **Below photo** under the grid. The app extends the image just enough to fit the watermark. Choose **Colors → Footer color** to change the background. Tap any grid position to put the watermark back inside the frame.
+
+| Choose Below photo | Set the background | Check the finished photo |
+| --- | --- | --- |
+| ![Position grid and opacity shortcuts](screenshots/水印位置.webp) | ![Footer color shown only in Below photo mode](screenshots/底栏配色.webp) | ![Photo with the badge and verification code at the bottom right of the footer](screenshots/图外成片.webp) |
+
+The screenshots use sample photos and data. Guides in Chinese cover [gallery actions](https://engcamera.vgcad.com/wiki/gallery), [footer settings](https://engcamera.vgcad.com/wiki/position#below) and [coordinate formats](https://engcamera.vgcad.com/wiki/fields#coordinates).
+
+### Collage
 
 **Need a site report and the original camera shots?** Take two photos and add two more from the gallery. Open **Collage template**, choose a layout and turn on **Keep camera originals**. When you create the collage, you get one report and the two unwatermarked camera photos. The app skips gallery imports.
 
@@ -42,7 +58,7 @@ These screens show the new layout with demo photos. [Illustrated collage guide i
 | Shoot a tall, wide or square frame | Open **Settings → Aspect ratio**. It is the first tile in the second row. Choose 3:4, 9:16 or 1:1 in portrait. In landscape the labels read 4:3, 16:9 and 1:1. |
 | Find a nearby convenience store | Tap the watermark → **Location** → magnifier → **Convenience store**. With a location fix, stores within 5 km appear in distance order. |
 | Switch projects by preview | Open **Projects** from the camera or editor. Tap a card to switch, or hold and drag it to reorder. Release to save. |
-| Pin a logo to the top right | Edit an image field, open **Position & size** and tap the top-right cell in the **Position in viewfinder** grid. You can move the main watermark separately. |
+| Pin a logo to the top right | Edit an image field, tap the top-right cell in the **Position in viewfinder** grid. You can move the main watermark separately. |
 | Read QR codes and barcodes | Open **Settings → Plugins → CatScan · QR scanner**. Scanning requires Android 8.0 or later and is off by default. |
 
 ### Share directions to a site
@@ -50,7 +66,7 @@ These screens show the new layout with demo photos. [Illustrated collage guide i
 [Open the illustrated guide in Chinese](https://engcamera.vgcad.com/wiki/fields#navigation-qr)
 
 1. In **Location**, use automatic location or search for a destination and select a result. **A selected place takes priority.** If you only type a name, the app has no coordinates for it and leaves the code off the photo.
-2. Turn on **Navigation QR code**. This permanent field starts turned off. Tap its name to choose one of nine positions and a size from 17% to 36%. The defaults are the top right and 19%. Expand **Style** to change opacity (30%–100%, default 50%), color and the caption. Edit or clear the default caption “扫码导航” (“Scan for directions”). Captions can contain up to 12 characters. Saving the style leaves the switch unchanged.
+2. Turn on **Navigation QR code**. This permanent field starts turned off. Tap its name to choose a position inside the photo or adjust the size from 17% to 36%. The defaults are the top right and 19%. Use the same panel to change opacity (30%–100%, default 50%), color and the caption. Edit or clear the default caption “扫码导航” (“Scan for directions”). Captions can contain up to 12 characters. Saving the style leaves the switch unchanged.
 3. Check the preview for the code before shooting. If a busy background or image compression makes scanning difficult, move the code to a clearer area, enlarge it or raise opacity to 70% or more.
 4. The recipient can scan the code in WeChat or press and hold the photo to recognize it. The engCamera website offers Amap, Baidu Maps, Tencent Maps and Apple Maps. Choose a map, check the destination and start navigation. In Baidu Maps, tap **到这去** (“Directions to here”) on the destination marker. If WeChat cannot launch the map app, use its top-right menu to open the page in a browser.
 
@@ -72,17 +88,17 @@ Downloads and update checks need internet access. Recognition runs on the device
 
 | Main screen (live WYSIWYG watermark) | Watermark editor | Confirm · annotate |
 |---|---|---|
-| ![Main](screenshots/主界面.png) | ![Editor](screenshots/水印编辑器.png) | ![Annotate](screenshots/照片标注.png) |
+| ![Main](screenshots/主界面.png) | ![Editor](screenshots/水印编辑器.webp) | ![Annotate](screenshots/照片标注.png) |
 
 | Burst collage | Watermark gallery photos | Settings drawer |
 |---|---|---|
-| ![Collage mode](screenshots/连拍拼图.png) | ![Add watermark](screenshots/编辑添加水印.png) | ![Settings](screenshots/设置.png) |
+| ![Collage mode](screenshots/连拍拼图.png) | ![Add watermark](screenshots/编辑添加水印.png) | ![Settings](screenshots/设置.webp) |
 
 | Project groups | Template picker |
 |---|---|
 | ![Groups](screenshots/工程组.png) | ![Template picker](screenshots/模板选择器.png) |
 
-*Some screenshots in this section show earlier versions. The new collage screens appear at the top of this page. See the [user guide in Chinese](https://engcamera.vgcad.com/wiki/start) for other controls.*
+*Some screenshots in this section show earlier versions. The new gallery, watermark and collage screens appear at the top of this page. See the [user guide in Chinese](https://engcamera.vgcad.com/wiki/start) for other controls.*
 
 ## Features
 
@@ -126,9 +142,11 @@ When enabled, the app copies the remaining camera JPEGs to the collage folder in
 - **Template order** is independent of the active watermark. Tap a card to apply it. New imports appear at the end of the list and can be moved between built-in templates.
 - **Bundled fonts** keep text weight consistent across phones and Android bold text settings in eight Today, Mark and Patrol templates. Adding the fonts in v0.6.66 increased the APK size from 22.50 MiB to 28.55 MiB. Most of the extra 6.05 MiB came from Noto Sans SC, which renders Chinese place names, project names and custom notes offline.
 - **Clock-in / site-record template series**: Today Clock-in / Today Clock-in 1 / Today Clock-in 2 / Mark Clock-in show a big time with date / weekday / weather and address notes, styled after mainstream clock-in cameras; Mark series adds a title bar with justified label columns; the radial backdrop shadow (width / height / strength / spread / color) has dedicated sliders, the Today series supports multiple note lines on a white-to-transparent fade, and Mark Site keeps a dedicated "contractor" field (placeholder when empty) pinned to the bottom; **Today Clock-in 2** (v0.6.62): no card, no badge — the note gets its own top line and a yellow rule runs down the left of the time / place / coordinates rows, address levels are joined with " · " (city + district merge into one group), with five knobs: rule color, text color, width, note font size and note spacing — width also sets the wrap point; **Patrol**: translucent blue card + yellow block title in a hard dilation-outline shadow (**the text is editable** — since v0.6.51 a non-deletable "subtitle" field that falls back to the default "执勤巡逻" when empty) + editable "工作记录" title + sharp chevron band + big Bahnschrift time with an embedded white-blue → white-red → white-blue gradient guilloche texture + red-square address line; card / title-block / text colors and width are adjustable
-- **Position & opacity**: visually pick any of 9 slots (corners / edges / center), never reset by rotation, or fine-tune by dragging; directions are interpreted in the **physical gravity** frame — in landscape, "bottom" is the table side; the same fold holds an **overall opacity** slider (10%~100%, preview matches the burned output; the anti-forgery and navigation codes have independent settings)
+- **Position** places the grid beside the opacity control with 50%, 75% and 100% presets. Available colors and styles depend on the template. Slim tracks and round handles also appear in Settings. Switching to 16:9 clips the preview to the frame.
+- **Below photo** adds a footer to still photos. It holds text, logos, images, tiled text and a navigation QR code. The badge and verification code retain their original margins at the bottom right. The photo grows taller. Video watermarks stay inside the frame.
+- **Projects** is available next to **Add field** and under the editor title. Reuse recent notes, or tap the counter to enter a number directly.
 - **Editor live camera preview (eye toggle)**: tap the "eye" in the editor to swap the background for the live rear camera — liquid glass refracts it live; closed eye = viewfinder freeze-frame background (settings toggle; off = flat dual-mountain artwork, dark/light variants). **The camera is suspended after 5 s of editing** (v0.6.61) to save power — revealing any sliver of the viewfinder brings it straight back, held by a frozen frame so there's no black flash
-- **Full-screen watermark** (v0.6.55, top feature card in the settings drawer): tiles translucent diagonal text across the whole photo, layered **under** the shot watermark (never covers the title or body) — for screenshot/repurposing protection. Off by default. Adjustable text, font size (percent of the frame's short side), color, density (1–8 columns), row spacing, word spacing, tilt angle and overall opacity; the settings panel previews against the real viewfinder frame, and changes only apply on "OK" (Cancel discards). One global setting, shared by all projects. **Keep a copy without the tiled watermark** (v0.6.62, on by default): each photo also saves an extra copy with the normal watermark, anti-counterfeit code and brand badge intact, minus only the tiled layer
+- **Full-screen watermark** (v0.6.55, top feature card in the settings drawer): tiles translucent diagonal text across the photo (only across the footer in Below photo mode), layered **under** the shot watermark (never covers the title or body) — for screenshot/repurposing protection. Off by default. Adjustable text, font size (percent of the frame's short side), color, density (1–8 columns), row spacing, word spacing, tilt angle and overall opacity; the settings panel previews against the real viewfinder frame, and changes only apply on "OK" (Cancel discards). One global setting, shared by all projects. **Keep a copy without the tiled watermark** (v0.6.62, on by default): each photo also saves an extra copy with the normal watermark, anti-counterfeit code and brand badge intact, minus only the tiled layer
 - **Image watermarks** can be added from **Add field** or by choosing **Add image** in a note or custom field. Choose a cell under **Position in viewfinder** to anchor the image to the frame above the main watermark. Drag to fine-tune its position. The image follows the final photo orientation. Existing images keep their position and layer relative to the main watermark until you select a cell. Tap an image to show the resize and rotation handle. Double-tap the handle to reset rotation. Images are saved per project, and switching back to text restores the original label and contents.
 - **Field highlights** let you choose presets, text size and glow for notes and custom text in native templates. The preview updates as you drag the sliders. Panels scroll on small screens and when the keyboard is open.
 - **Swipe on the home screen** (v0.6.55): swipe **left** from the bottom area to pull out the settings drawer, swipe **right** to pull out the watermark editor — both follow your finger 1:1 and open/close past a fixed 40 dp threshold; the drawer can also be swiped right to close while open. The editor is a **real panel inside the camera page** (v0.6.58), so what you drag in is the actual editor and closing it reveals the live viewfinder — never a black screen
@@ -137,7 +155,7 @@ When enabled, the app copies the remaining camera JPEGs to the collage folder in
 - **Time format**: the time field offers 11 display formats (`yyyy-MM-dd HH:mm:ss`, date + weekday + time, date + weekday, date only, dot-separated date, time only, …) with a live sample; picking one applies immediately and reformats the input. Shown only for templates that render the time as a single line (fixed-layout templates such as punch-clock / patrol are unaffected). **Time picker** (v0.6.55): the square button next to the time input opens a **calendar (tap a day to confirm) → hour/minute wheel** two-step picker, much faster than spinning the system clock face; the result is written back in the current format
 - **Place search** uses a 5 km radius for categories such as convenience stores, supermarkets and pharmacies, sorted by straight-line distance. Specific names, streets and street numbers use a 50 km radius and rank by relevance and distance. Local searches stay within the chosen radius. Choose **Any area** to look farther away. Without a location fix you can search across regions or use your typed text. Coverage depends on available map data.
 - **Results and history** show available place names, full addresses and coordinates, with long lines wrapped. Watermark settings apply only after you pick a place. If you hide every address component, enabling one again restores it from the selected place. Tap an empty search box to see history or remove individual entries.
-- **Address options**: a row of always-visible **chips** inside the location field (filled = shown, outlined = hidden; tap to toggle, long-press to drag-reorder) splitting the address into 8 levels (country / province-state / city / district-street / road / place-community / coordinates / postal code), applied live to the preview; country and postal code hidden by default (matching previous output), settings carried across templates. **State is visible without expanding** — you can see at a glance which levels are on. **After picking a search result the level toggles act on that place** (v0.6.61) and no longer snap back to your real GPS address
+- **Location and coordinates** have separate controls. Toggle or drag address components. Coordinates appear on a new line. Choose decimal degrees, degrees with compass directions, degrees and minutes, or degrees, minutes and seconds. Adjust order and precision without changing the navigation destination.
 - **Auto location + Chinese addresses**: multi-device fallback chain (system Geocoder structured fields → online reverse-geocode), degrades to coordinates offline; address/weather cached across restarts; refresh shows a loading spinner. Automatic navigation codes keep requesting location updates in the foreground. See “Location strategy & battery” below.
 - **Auto weather + emoji**: fetched with location (e.g. "☀️ 晴 26℃"), flat emoji per condition (sunny/cloudy/overcast/rain/snow/storm/fog…), toggleable, manual entry & refresh supported
 - **Failure reasons surfaced** (v0.6.36): when location or weather fails, a **red error line** is appended under "Auto location: …" / "Auto weather: …" (e.g. `⚠ Last error: TIMEOUT_8000ms`, `DNS_FAIL`, `NULL_FIX`, `REFRESH_TIMEOUT`), with the previous value still shown above — so you can tell "the last value" from "why this refresh didn't update"
@@ -150,7 +168,9 @@ When enabled, the app copies the remaining camera JPEGs to the collage folder in
 
 - **Watermark existing photos**: pencil icon to enter (start picking via the empty-state + button or the download key), system multi-picker (up to 30), then the same annotation suite as shot-confirm — arrow / rectangle / brush / text tools, six colors + free picking, undo per stroke, pinch to zoom; annotations burn on top of the watermark and photos save one by one with an x/y progress; long-press the watermark block to drag it, and the watermark stays locked to the photo's orientation
 - **Watermark existing videos** (v0.6.49): the same picker now accepts both photos and videos. Videos go through offline transcoding that keeps the **original resolution, frame rate and duration** — the bitrate is matched to the source and the audio track is copied as-is, so only the watermark (and annotation) layer is added. The preview shows the first frame plus duration, and compositing shows a progress ring you can cancel. A manually typed time keeps ticking in the video (v0.6.50)
-- **Gallery** shows accessible photos and videos newest first. Pinch to choose 3–6 columns, starting at four. The grid remembers your last selection. Hold and drag to select multiple items, pausing at the edge to scroll. In selection mode, start on a check circle to select or deselect a range. Tap an item to open the system viewer. The list refreshes when you return.
+- **Gallery** groups photos and videos by date. Pinch to switch between three and six columns, or drag the right edge to a date. Tap to open, swipe between files, double-tap or pinch to zoom, and swipe down to return. Open file details or use the system viewer from **More**.
+- **Batch actions** let you select a day or drag across items. Share, delete, stamp up to 30 photos or videos, or make a collage of up to 50 photos. The app imports them in selection order.
+- **Export by project and date** creates subfolders and numbers duplicate filenames. Project names come from saved filenames, so renamed files may be ungrouped. The **Camera** filter includes engCamera filenames and the `DCIM/Camera` folder. Android 14 and later let you grant access to selected items only.
 
 ## Tech stack
 

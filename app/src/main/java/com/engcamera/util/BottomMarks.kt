@@ -143,6 +143,9 @@ object BottomMarks {
         badgeScale: Float = 1f,
         badgeEnabled: Boolean = true,
         fixedBold: Typeface? = null,
+        // 仅扩展底栏测量时使用，不改变普通角标的字号与定位。
+        measureWidth: ((Float) -> Unit)? = null,
+        codeWidthLimit: Float = Float.POSITIVE_INFINITY,
     ): Float {
         val hasCode = !code.isNullOrBlank()
         val hasBadge = badgeEnabled
@@ -182,13 +185,19 @@ object BottomMarks {
         }
         val badgeHeight = if (hasBadge) {
             if (badgeImage != null) {
-                drawImageBadge(canvas, anchorX, anchorY, badgeImage, code.orEmpty(), w, badgeScale, codePaint)
+                drawImageBadge(canvas, anchorX, anchorY, badgeImage, code.orEmpty(), w, badgeScale, codePaint, measureWidth)
             } else {
                 drawDefaultBadge(canvas, anchorX, anchorY, code.orEmpty(), w, line1, line2, pill,
-                    fixedBold ?: badgeFont(), codePaint)
+                    fixedBold ?: badgeFont(), codePaint, measureWidth)
             }
         } else 0f
         if (hasCode) {
+            // 扩展底栏按固定宽度排版。长码只收窄字距和字宽，避免测量时的占位码影响最终布局。
+            if (codeWidthLimit.isFinite()) {
+                measureWidth?.invoke(codeWidthLimit)
+                val textWidth = codePaint.measureText(AntiCounterfeit.stripText(code!!))
+                if (textWidth > codeWidthLimit) codePaint.textScaleX = codeWidthLimit / textWidth
+            }
             drawCode(canvas, anchorX, anchorY, code!!, codePaint)
         }
         canvas.restore()
@@ -256,6 +265,7 @@ object BottomMarks {
         pill: String,
         font: Typeface,
         codePaint: Paint,
+        measureWidth: ((Float) -> Unit)?,
     ): Float {
         val targetW = w * BADGE_W_RATIO
         // 空串回退默认文案（用户在编辑器里清空 = 用默认）
@@ -334,6 +344,7 @@ object BottomMarks {
 
         // ---- L2：右对齐到圆角块左侧，与块垂直居中 ----
         val line2Right = pillRect.left - gapAbs
+        measureWidth?.invoke(maxOf(paintMeasure(p1, text1), pillW + gapAbs + paintMeasure(p2, text2)))
         drawTextInkRight(canvas, p2, text2, line2Right, l2InkTop, l2InkH)
         return w * (BADGE_CODE_GAP_RATIO + L1_L2_GAP_RATIO) + (pillH + l2InkH) / 2f + l1InkH
     }
@@ -355,6 +366,7 @@ object BottomMarks {
         w: Float,
         scaleFactor: Float,
         codePaint: Paint,
+        measureWidth: ((Float) -> Unit)?,
     ): Float {
         val maxW = w * IMAGE_MAX_W_RATIO * scaleFactor
         // 高度上限也按宽算（见 IMAGE_MAX_H_PER_W 注释）：预览框形状不同也保持一致
@@ -362,6 +374,7 @@ object BottomMarks {
         val scale = min(maxW / bmp.width, maxH / bmp.height)
         val iw = bmp.width * scale
         val ih = bmp.height * scale
+        measureWidth?.invoke(iw)
         // 与默认角标同一套「给防伪行让位」规则
         val codeInkTop = if (code.isNotBlank()) {
             bottom - inkHeight(codePaint, AntiCounterfeit.stripText(code))
