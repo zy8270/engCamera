@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.70/engCamera-v0.6.70-372.apk">⬇️ Download v0.6.70 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.71/engCamera-v0.6.71-373.apk">⬇️ Download v0.6.71 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -16,13 +16,13 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.70 · 372** · 2026-12-17 · [engCamera-v0.6.70-372.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.70/engCamera-v0.6.70-372.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.71 · 373** · 2026-12-17 · [engCamera-v0.6.71-373.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.71/engCamera-v0.6.71-373.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.70
+## Using v0.6.71
 
-**Already have the survey coordinates for a site?** Tap the watermark, open **Location**, switch on **Coordinates** and select **Custom**. Enter latitude and longitude in decimal degrees. For example, enter `23.1291` for latitude and `113.2644` for longitude. Use **±** for southern or western coordinates. Check the preview and tap **OK & Save**.
+**Want to direct your team to a specific entrance?** Turn on **Navigation QR code** and enter the coordinates of that entrance. Tap the watermark, open **Location**, switch on **Coordinates** and select **Custom**. Enter latitude and longitude in WGS-84 decimal degrees. For example, enter `23.1291` for latitude and `113.2644` for longitude. Use **±** for southern or western coordinates. Check the preview and tap **OK & Save**.
 
-Each project remembers its own coordinates. Switching **Coordinates** off hides the line. Select **Use location** and save to clear the custom values while keeping the address. **These edits only affect the watermark text.** The photo's location metadata and the navigation QR destination remain unchanged.
+**The navigation QR code now uses the project's custom coordinates first**, including those saved in the previous version. Check for **Custom coordinates** in the QR settings. Hiding the text still shares the destination in the code. Select **Use location** and save to return to the selected place or capture coordinates. The address and original photo metadata stay unchanged.
 
 <details>
 <summary>View the coordinate editor</summary>
@@ -74,14 +74,14 @@ These screens show the new layout with demo photos. [Illustrated collage guide i
 
 [Open the illustrated guide in Chinese](https://engcamera.vgcad.com/wiki/fields#navigation-qr)
 
-1. In **Location**, use automatic location or search for a destination and select a result. **A selected place takes priority.** If you only type a name, the app has no coordinates for it and leaves the code off the photo.
+1. In **Location**, enter custom coordinates or select **Use location** to follow a selected place or automatic fix. A typed address alone cannot generate a code. In applicable parts of mainland China, the app converts WGS-84 to GCJ-02 for the map link.
 2. Turn on **Navigation QR code**. This permanent field starts turned off. Tap its name to choose a position inside the photo or adjust the size from 17% to 36%. The defaults are the top right and 19%. Use the same panel to change opacity (30%–100%, default 50%), color and the caption. Edit or clear the default caption “扫码导航” (“Scan for directions”). Captions can contain up to 12 characters. Saving the style leaves the switch unchanged.
 3. Check the preview for the code before shooting. If a busy background or image compression makes scanning difficult, move the code to a clearer area, enlarge it or raise opacity to 70% or more.
 4. The recipient can scan the code in WeChat or press and hold the photo to recognize it. The engCamera website offers Amap, Baidu Maps, Tencent Maps and Apple Maps. Choose a map, check the destination and start navigation. In Baidu Maps, tap **到这去** (“Directions to here”) on the destination marker. If WeChat cannot launch the map app, use its top-right menu to open the page in a browser.
 
 **Check the destination before sharing.** engCamera creates the code on the phone without CatScan. The code contains a link with the destination coordinates. It excludes the photo, project name and notes. Anyone with the photo can read the coordinates even if you hide the Location text. Opening the link sends the coordinates to the website. Choosing a map sends them to that map service. Turn off **Navigation QR code** before shooting to keep the destination out of the code.
 
-For existing gallery photos, automatic mode uses only the original photo’s readable location data. If the photo lacks coordinates, select a place in **Location**. The app never substitutes your phone’s current location for the original capture location.
+For existing gallery photos, automatic mode uses only the original photo’s readable location data. If the photo lacks coordinates, enter custom coordinates or select a place in **Location**. The app never substitutes your phone’s current location for the original capture location.
 
 ### Scan offline with CatScan
 
@@ -202,7 +202,7 @@ minSdk 24 (Android 7.0+), targetSdk 36.
 
 | Situation | Location behavior |
 |---|---|
-| Normal shooting, code off or a place selected | The app requests a high-accuracy fix at startup. After the first fix or 8 seconds, it switches to a single request roughly every 30 seconds. |
+| Normal shooting, code off, selected place or custom coordinates | The app requests a high-accuracy fix at startup. After the first fix or 8 seconds, it switches to a single request roughly every 30 seconds. |
 | Navigation code on with automatic location | While the camera or editor is in the foreground, the app requests updates about every 5 seconds using the available GPS, network and fused providers. It retries if updates stop. Actual frequency and accuracy depend on permissions, device and signal. The location indicator may stay on and battery use may increase. |
 | Both camera and editor closed, or app in the background | Continuous tracking stops. A recent fix can still be used when you return. |
 
