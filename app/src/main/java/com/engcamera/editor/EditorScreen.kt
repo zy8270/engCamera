@@ -904,6 +904,7 @@ fun EditorScreen(
 
     editingField?.let { field ->
         if (field.type == FieldType.NAV_QR) {
+            val custom = locationField?.customCoordinates != null
             val manual = locationField?.pickedAddress != null || !locationField?.value.isNullOrBlank()
             NavigationQrDialog(
                 photoFooter = state.photoFooter,
@@ -911,17 +912,22 @@ fun EditorScreen(
                 locationStatus = {
                     if (hasNavPoint) {
                         Text(
-                            (if (manual) I18n.t("使用已选地点") else I18n.t("使用拍摄位置")) +
-                                " · " + I18n.t("扫码可读坐标"),
+                            I18n.t(when {
+                                custom -> "使用自定义经纬度"
+                                manual -> "使用已选地点"
+                                else -> "使用拍摄位置"
+                            }) + " · " + I18n.t("扫码可读坐标"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     } else {
                         LocationHintInline(
-                            text = if (photoValues != null) I18n.t("照片无可用坐标，请在「位置」中搜索地点")
-                                else if (manual) I18n.t("无坐标，请在「位置」中搜索地点或恢复自动定位")
-                                else I18n.t("无坐标，暂不生成二维码"),
-                            action = if (manual || photoValues != null) null else locationHintAction ?: I18n.t("刷新定位"),
+                            text = I18n.t(when {
+                                custom -> "自定义坐标无法用于导航，请在「位置」中修改"
+                                manual || photoValues != null -> "无坐标，请在「位置」中自定义经纬度或搜索地点"
+                                else -> "无坐标，暂不生成二维码"
+                            }),
+                            action = if (custom || manual || photoValues != null) null else locationHintAction ?: I18n.t("刷新定位"),
                             onAction = { if (locationHintAction != null) onLocationHintAction() else vm.refreshLocation() },
                         )
                     }

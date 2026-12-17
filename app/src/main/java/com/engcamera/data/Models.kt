@@ -123,7 +123,7 @@ data class WatermarkField(
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     @Serializable(with = StoredNavigationQrStyle::class)
     val navStyle: NavigationQrStyle = NavigationQrStyle(),
-    /** 仅覆盖位置字段的坐标行。空值跟随地点，不参与定位、导航或相册元数据。 */
+    /** 覆盖位置字段的坐标行和导航终点（WGS-84）。空值跟随地点，不改地址或照片元数据。 */
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val customCoordinates: WatermarkCoordinates? = null,

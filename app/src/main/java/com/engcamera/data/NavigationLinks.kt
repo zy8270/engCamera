@@ -8,8 +8,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * 只把终点坐标写入二维码，起点由扫码者的地图获取。输入为系统定位/地点检索的
- * WGS-84，仅官网选择页接收终点，网页不可再次转换。
+ * 只把终点坐标写入二维码，起点由扫码者的地图获取。自定义、地点检索和系统定位
+ * 均传入 WGS-84，官网选择页接收转换后的终点，网页不可再次转换。
  */
 object NavigationLinks {
     internal fun valid(latitude: Double, longitude: Double): Boolean =

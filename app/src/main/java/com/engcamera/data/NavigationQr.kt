@@ -117,13 +117,15 @@ internal fun WatermarkState.withNavigationField(): WatermarkState {
 internal fun WatermarkState.needsNavigationFix(): Boolean {
     if (fields.none { it.type == FieldType.NAV_QR && it.enabled }) return false
     val location = fields.firstOrNull { it.type == FieldType.LOCATION }
-    return location?.pickedAddress == null && location?.value.isNullOrBlank()
+    return location?.customCoordinates == null && location?.pickedAddress == null && location?.value.isNullOrBlank()
 }
 
-/** 不从显示文案解析坐标。位置文字的显示开关、地址层级均不改变导航终点。 */
+/** 先选来源再校验，手填点无效时也不能泄露实际位置。文字显隐、格式和精度不影响终点。 */
 internal fun navigationPoint(locationField: WatermarkField?, dynamic: DynamicValues): Pair<Double, Double>? {
+    val custom = locationField?.customCoordinates
     val picked = locationField?.pickedAddress
     val point = when {
+        custom != null -> custom.latitude to custom.longitude
         picked != null -> picked.lat to picked.lng
         !locationField?.value.isNullOrBlank() -> null // 手填地址绝不回落到手机所在位置
         else -> dynamic.navigationFix

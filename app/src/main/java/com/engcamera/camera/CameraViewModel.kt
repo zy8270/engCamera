@@ -1194,7 +1194,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         }
     }.getOrNull()
 
-    /** EXIF 坐标可能被系统隐去，缺失时只允许手选地点生成导航码。 */
+    /** EXIF 坐标可能被系统隐去，缺失时仍可用自定义坐标或手选地点生成导航码。 */
     private fun annotatePhotoItem(uri: Uri): CameraUiState.AnnotateItem? = runCatching {
         val exif = context.contentResolver.openInputStream(uri)?.use { ExifInterface(it) }
         val deg = exif?.rotationDegrees ?: 0

@@ -230,7 +230,7 @@ private fun CoordinatesPanel(
         ) {
             Column(Modifier.weight(1f).padding(end = 6.dp)) {
                 Text(I18n.t("经纬度"), style = MaterialTheme.typography.titleSmall)
-                if (!enabled) Text(I18n.t(if (input?.point != null) "已隐藏自定义坐标" else "在地址下方单独显示"),
+                if (!enabled) Text(I18n.t(if (input?.point != null) "仅隐藏文字，开启导航码仍会分享自定义坐标" else "在地址下方单独显示"),
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.onSurfaceVariant)
             }
@@ -250,7 +250,7 @@ private fun CoordinatesPanel(
                     )
                     coords ?: (I18n.t("示例") + "  " + options.format(23.1291, 113.2644))
                 } else {
-                    Text(I18n.t("请输入十进制度。仅修改水印，不改变地址和导航二维码。"),
+                    Text(I18n.t("请输入 WGS-84 十进制度。开启导航码后，扫码将前往此坐标。"),
                         style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant)
                     CoordinateEntry(I18n.t("纬度"), input.latitude, input.latitudeError, ImeAction.Next) {
                         onInput(input.copy(latitude = it))
@@ -258,9 +258,15 @@ private fun CoordinatesPanel(
                     CoordinateEntry(I18n.t("经度"), input.longitude, input.longitudeError, ImeAction.Done) {
                         onInput(input.copy(longitude = it))
                     }
-                    if (input.point == null) Text(I18n.t("纬度须在 −90 到 90 之间，经度须在 −180 到 180 之间。"),
-                        style = MaterialTheme.typography.bodySmall, color = palette.error)
-                    input.point?.let { options.format(it) }
+                    val point = input.point
+                    if (point == null) {
+                        Text(I18n.t("纬度须在 −90 到 90 之间，经度须在 −180 到 180 之间。"),
+                            style = MaterialTheme.typography.bodySmall, color = palette.error)
+                    } else if (!NavigationLinks.valid(point.latitude, point.longitude)) {
+                        Text(I18n.t("此坐标仅显示为文字，无法生成导航码。"),
+                            style = MaterialTheme.typography.bodySmall, color = palette.error)
+                    }
+                    point?.let { options.format(it) }
                 }
                 if (sample != null) Text(sample, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                     .background(palette.primaryContainer).padding(horizontal = 5.dp, vertical = 10.dp),

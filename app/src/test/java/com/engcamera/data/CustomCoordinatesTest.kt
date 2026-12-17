@@ -57,11 +57,11 @@ class CustomCoordinatesTest {
         for (s in listOf("", "未获取定位", "定位中…")) {
             val values = DynamicValues(location = s)
             assertEquals("-23.125000, -113.250000", custom.locationText(values, style))
-            assertNull(navigationPoint(custom, values))
+            assertEquals(point.latitude to point.longitude, navigationPoint(custom, values))
         }
         val manual = custom.copy(value = "施工点 A")
         assertEquals("施工点 A\n-23.125000, -113.250000", manual.locationText(gps, style))
-        assertNull(navigationPoint(manual, gps))
+        assertEquals(point.latitude to point.longitude, navigationPoint(manual, gps))
         assertEquals("施工点 A", manual.copy(customCoordinates = null).locationText(gps, style))
     }
 
@@ -70,6 +70,9 @@ class CustomCoordinatesTest {
         assertEquals("0.000000, 0.000000", field.copy(customCoordinates = origin).locationText(DynamicValues(), style))
         assertNull(style.coordinates.format(0.0, 0.0))
         assertNull(NavigationLinks.url(0.0, 0.0))
+        for (p in listOf(origin, WatermarkCoordinates(0.0000001, -0.0000001))) {
+            assertNull(navigationPoint(field.copy(customCoordinates = p), gps))
+        }
     }
 
     @Test fun changingGpsAndAddressLevelsCannotReplaceCustomPoint() {
@@ -89,24 +92,57 @@ class CustomCoordinatesTest {
         assertEquals("东门\n23.100000, 113.200000", manual.copy(customCoordinates = null).locationText(gps, style))
     }
 
-    @Test fun addressAndNavigationContinueUsingOriginalSource() {
+    @Test fun customPointOverridesNavigationWithoutReplacingAddressAndFollowRestoresSource() {
         val qr = defaultNavigationField().copy(enabled = true)
         val other = AddressParts(city = "珠海", lat = 22.27, lng = 113.57)
         for (f in listOf(field, field.copy(pickedAddress = other), field.copy(value = "自填地点"))) {
             val before = WatermarkState(fields = listOf(f, qr), style = style)
             val edited = f.copy(customCoordinates = point)
             val after = before.copy(fields = listOf(edited, qr))
-            assertEquals(before.needsNavigationFix(), after.needsNavigationFix())
-            assertEquals(before.navigationStamp(gps), after.navigationStamp(gps))
+            assertFalse(after.needsNavigationFix())
+            assertEquals("https://engcamera.vgcad.com/nav/?lat=-23.125000&lng=-113.250000",
+                after.navigationStamp(gps)?.url)
+            assertEquals(after.navigationStamp(gps), after.navigationStamp(DynamicValues()))
+            val restored = after.copy(fields = listOf(edited.copy(customCoordinates = null), qr))
+            assertEquals(f == field, restored.needsNavigationFix())
+            assertEquals(before.navigationStamp(gps), restored.navigationStamp(gps))
+            assertNotEquals(after.navigationStamp(gps), restored.navigationStamp(gps))
             assertEquals(f.locationLines(gps, style).address, edited.locationLines(gps, style).address)
             assertEquals("-23.125000, -113.250000", edited.locationLines(gps, style).coordinates)
         }
     }
 
+    @Test fun qrUsesRawCoordinatesEvenWithHiddenTextOrRoundedLongitudeFirstFormat() {
+        val qr = defaultNavigationField().copy(enabled = true)
+        val location = field.copy(customCoordinates = WatermarkCoordinates(23.129112, 113.264385))
+        val state = WatermarkState(fields = listOf(location, qr),
+            style = style.copy(coordinateStyle = CoordinateStyle(CoordinateFormat.DMS, true, 0)))
+        val hidden = state.copy(fields = listOf(location.copy(enabled = false), qr),
+            style = style.copy(showLatLng = false))
+        assertEquals("https://engcamera.vgcad.com/nav/?lat=23.126435&lng=113.269715", state.navigationStamp(gps)?.url)
+        assertEquals(state.navigationStamp(gps), hidden.navigationStamp(DynamicValues()))
+        assertNull(state.copy(fields = listOf(location, qr.copy(enabled = false))).navigationStamp(gps))
+        assertNull(state.copy(fields = listOf(location)).navigationStamp(gps))
+    }
+
+    @Test fun changingProjectWhileConfirmingPhotoUpdatesNavigationInBothDirections() {
+        val qr = defaultNavigationField().copy(enabled = true)
+        val a = ProjectGroupEntry("a", "甲", WatermarkState(fields = listOf(field, qr)))
+        val b = ProjectGroupEntry("b", "乙", WatermarkState(fields = listOf(custom, qr), photoFooter = true))
+        val photo = PhotoConfirmation("a", a.state, gps, 0, 0)
+        fun url(id: String) = photo.resolve(ProjectGroups(id, listOf(a, b))).state.navigationStamp(photo.dynamic)?.url
+        assertEquals(NavigationLinks.url(23.1, 113.2), url("a"))
+        assertEquals(NavigationLinks.url(point.latitude, point.longitude), url("b"))
+        assertEquals(NavigationLinks.url(23.1, 113.2), url("a"))
+    }
+
     @Test fun invalidImportedPointCannotLeakDeviceCoordinates() {
         for (p in listOf(point.copy(latitude = Double.NaN), point.copy(longitude = 181.0),
             point.copy(latitude = -91.0), point.copy(longitude = Double.POSITIVE_INFINITY))) {
-            assertEquals("广州", field.copy(customCoordinates = p).locationText(gps, style))
+            val invalid = field.copy(customCoordinates = p)
+            assertEquals("广州", invalid.locationText(gps, style))
+            assertNull(navigationPoint(invalid, gps))
+            assertNull(navigationPoint(invalid.copy(pickedAddress = gps.addressParts), gps))
         }
     }
 
