@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.69/engCamera-v0.6.69-371.apk">⬇️ Download v0.6.69 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.70/engCamera-v0.6.70-372.apk">⬇️ Download v0.6.70 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -16,9 +16,18 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.69 · 371** · 2026-12-17 · [engCamera-v0.6.69-371.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.69/engCamera-v0.6.69-371.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.70 · 372** · 2026-12-17 · [engCamera-v0.6.70-372.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.70/engCamera-v0.6.70-372.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.69
+## Using v0.6.70
+
+**Already have the survey coordinates for a site?** Tap the watermark, open **Location**, switch on **Coordinates** and select **Custom**. Enter latitude and longitude in decimal degrees. For example, enter `23.1291` for latitude and `113.2644` for longitude. Use **±** for southern or western coordinates. Check the preview and tap **OK & Save**.
+
+Each project remembers its own coordinates. Switching **Coordinates** off hides the line. Select **Use location** and save to clear the custom values while keeping the address. **These edits only affect the watermark text.** The photo's location metadata and the navigation QR destination remain unchanged.
+
+<details>
+<summary>View the coordinate editor</summary>
+<p align="center"><img src="screenshots/自定义经纬度.webp" alt="Coordinate entry and preview with sample data" width="300" /></p>
+</details>
 
 **Need to hand off today’s photos by job site?** Tap the camera thumbnail, choose **Photos**, then filter by **Projects**. Tap the circle beside a date to select the day. Under **More**, choose **Export by project and date** and pick a folder. The app copies the files and leaves the originals in place.
 
@@ -155,7 +164,7 @@ When enabled, the app copies the remaining camera JPEGs to the collage folder in
 - **Time format**: the time field offers 11 display formats (`yyyy-MM-dd HH:mm:ss`, date + weekday + time, date + weekday, date only, dot-separated date, time only, …) with a live sample; picking one applies immediately and reformats the input. Shown only for templates that render the time as a single line (fixed-layout templates such as punch-clock / patrol are unaffected). **Time picker** (v0.6.55): the square button next to the time input opens a **calendar (tap a day to confirm) → hour/minute wheel** two-step picker, much faster than spinning the system clock face; the result is written back in the current format
 - **Place search** uses a 5 km radius for categories such as convenience stores, supermarkets and pharmacies, sorted by straight-line distance. Specific names, streets and street numbers use a 50 km radius and rank by relevance and distance. Local searches stay within the chosen radius. Choose **Any area** to look farther away. Without a location fix you can search across regions or use your typed text. Coverage depends on available map data.
 - **Results and history** show available place names, full addresses and coordinates, with long lines wrapped. Watermark settings apply only after you pick a place. If you hide every address component, enabling one again restores it from the selected place. Tap an empty search box to see history or remove individual entries.
-- **Location and coordinates** have separate controls. Toggle or drag address components. Coordinates appear on a new line. Choose decimal degrees, degrees with compass directions, degrees and minutes, or degrees, minutes and seconds. Adjust order and precision without changing the navigation destination.
+- **Location and coordinates** have separate controls. Toggle or drag address components. Coordinates appear on a new line and can follow the location or use custom values. Choose decimal degrees, degrees with compass directions, degrees and minutes, or degrees, minutes and seconds. Adjust order and precision without changing the navigation destination.
 - **Auto location + Chinese addresses**: multi-device fallback chain (system Geocoder structured fields → online reverse-geocode), degrades to coordinates offline; address/weather cached across restarts; refresh shows a loading spinner. Automatic navigation codes keep requesting location updates in the foreground. See “Location strategy & battery” below.
 - **Auto weather + emoji**: fetched with location (e.g. "☀️ 晴 26℃"), flat emoji per condition (sunny/cloudy/overcast/rain/snow/storm/fog…), toggleable, manual entry & refresh supported
 - **Failure reasons surfaced** (v0.6.36): when location or weather fails, a **red error line** is appended under "Auto location: …" / "Auto weather: …" (e.g. `⚠ Last error: TIMEOUT_8000ms`, `DNS_FAIL`, `NULL_FIX`, `REFRESH_TIMEOUT`), with the previous value still shown above — so you can tell "the last value" from "why this refresh didn't update"
