@@ -5,6 +5,10 @@ import kotlinx.serialization.Serializable
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
+/** 手填的十进制度。与定位缓存分开保存，用户明确输入的 (0, 0) 也是有效坐标。 */
+@Serializable
+data class WatermarkCoordinates(val latitude: Double, val longitude: Double)
+
 /** 仅影响水印文字。地址、原始经纬度、照片快照和导航链接都保留原始精度和顺序。 */
 @Serializable
 enum class CoordinateFormat(val label: String, val minDecimals: Int) {
@@ -25,6 +29,16 @@ data class CoordinateStyle(
 
     fun format(lat: Double, lng: Double): String? {
         if (!NavigationLinks.valid(lat, lng)) return null
+        return formatValues(lat, lng)
+    }
+
+    internal fun format(point: WatermarkCoordinates): String? {
+        // 导入的工程或模板可能含有越界值，不能把无效值送进取整或回退到另一处定位。
+        if (point.latitude !in -90.0..90.0 || point.longitude !in -180.0..180.0) return null
+        return formatValues(point.latitude, point.longitude)
+    }
+
+    private fun formatValues(lat: Double, lng: Double): String {
         val latitude = component(lat, if (lat < 0) 'S' else 'N')
         val longitude = component(lng, if (lng < 0) 'W' else 'E')
         return if (longitudeFirst) "$longitude, $latitude" else "$latitude, $longitude"
@@ -134,14 +148,29 @@ private fun DynamicValues.automaticLocation(style: WatermarkStyle): LocationSour
     return LocationSourceText(text, point)
 }
 
-internal fun WatermarkField.locationLines(dynamic: DynamicValues, style: WatermarkStyle): LocationLines {
-    // 选中的地点与手动地址是独立来源，缺少坐标时绝不借用手机或上一张照片的定位。
-    val source = when {
+// 选中的地点与手动地址是独立来源，缺少坐标时绝不借用手机或上一张照片的定位。
+private fun WatermarkField.source(dynamic: DynamicValues, style: WatermarkStyle): LocationSourceText =
+    when {
         pickedAddress != null -> pickedAddress.locationSource(style.addressOrder, style.addressHidden, style.addressDotSep)
         value.isNotBlank() -> splitLocation(value)
         else -> dynamic.automaticLocation(style)
     }
-    return source.display(style.showLatLng, style.coordinates)
+
+/** 开始手填时复制一次原始坐标，避免从舍入后或交换顺序后的水印反向解析。 */
+internal fun WatermarkField.sourceCoordinates(dynamic: DynamicValues, style: WatermarkStyle): WatermarkCoordinates? =
+    source(dynamic, style).point?.let { (lat, lng) -> WatermarkCoordinates(lat, lng) }
+
+internal fun WatermarkField.locationLines(dynamic: DynamicValues, style: WatermarkStyle): LocationLines {
+    val source = source(dynamic, style)
+    val custom = customCoordinates
+    if (!style.showLatLng || custom == null) return source.display(style.showLatLng, style.coordinates)
+    val coordinates = style.coordinates.format(custom)
+    val placeholder = pickedAddress == null && value.isBlank() &&
+        (source.address == I18n.t("未获取定位") || source.address == "未获取定位" || source.address == "定位中…")
+    return LocationLines(
+        if (placeholder && coordinates != null) "" else localizeDynamicPlaceholder(source.address),
+        coordinates,
+    )
 }
 
 internal fun WatermarkField.locationText(

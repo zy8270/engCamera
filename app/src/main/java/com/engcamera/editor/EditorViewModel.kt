@@ -557,6 +557,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
         // 这样"改层级开关作用于选中地址"在下次打开对话框时依然成立
         pickedAddress: com.engcamera.data.AddressParts? = null,
         locationStyle: com.engcamera.data.WatermarkStyle? = null,
+        customCoordinates: com.engcamera.data.WatermarkCoordinates? = null,
     ) {
         repo.update { s ->
             s.copy(
@@ -571,6 +572,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
                             label = label, value = value, isTitle = isTitle,
                             enabled = if (enable) true else it.enabled,
                             pickedAddress = pickedAddress,
+                            customCoordinates = customCoordinates,
                         )
                     } else {
                         it

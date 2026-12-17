@@ -941,7 +941,8 @@ fun EditorScreen(
                 onDismiss = { editingField = null },
                 onApply = { edited, options, reset, save ->
                     vm.updateField(edited.id, edited.label, edited.value, edited.isTitle,
-                        enable = !reset, pickedAddress = edited.pickedAddress, locationStyle = options)
+                        enable = !reset, pickedAddress = edited.pickedAddress, locationStyle = options,
+                        customCoordinates = edited.customCoordinates)
                     editingField = null
                     if (save) exitEditor()
                 },
@@ -1486,6 +1487,7 @@ private fun FieldRow(
 ) {
     val qr = field.type == FieldType.NAV_QR
     val missingPoint = qr && field.enabled && !hasNavPoint
+    val customPoint = field.type == FieldType.LOCATION && style.showLatLng && field.customCoordinates != null
     // 图片的 label 保存转换前的标题供重置用，显示时只读图片尺寸。
     val title = when (field.type) {
         FieldType.IMAGE -> I18n.t("图片水印")
@@ -1497,6 +1499,7 @@ private fun FieldRow(
         qr -> I18n.t("官网选地图") + " · " + (if (photoFooter) I18n.t("照片下方") else navPositionLabel(field.navPosition)) +
             " · ${field.navStyle.sizePercent}% · " + I18n.t("扫码可读坐标")
         field.type == FieldType.IMAGE -> imageFieldSubtitle(field)
+        customPoint -> field.locationLines(DynamicValues(), style).text.replace("\n", " · ")
         field.type == FieldType.LOCATION && (field.pickedAddress != null || field.value.isNotBlank()) ->
             field.locationLines(DynamicValues(), style).let { it.address.ifBlank { it.coordinates.orEmpty() } }
         else -> field.value
@@ -1527,7 +1530,7 @@ private fun FieldRow(
         onDelete = if (!qr && field.deletable) onDelete else null,
     ) {
         if (field.isTitle) FieldTag(I18n.t("标题"))
-        if (field.type in AUTO_FIELD_TYPES && (field.value.isNotBlank() || field.pickedAddress != null)) {
+        if (field.type in AUTO_FIELD_TYPES && (field.value.isNotBlank() || field.pickedAddress != null || customPoint)) {
             FieldTag(I18n.t("自定义"), custom = true)
         }
         if (field.highlight && field.deletable && field.type != FieldType.IMAGE) {

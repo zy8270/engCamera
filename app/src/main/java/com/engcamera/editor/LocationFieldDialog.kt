@@ -8,6 +8,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -20,6 +21,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,7 +48,9 @@ internal fun LocationFieldDialog(
     onDismiss: () -> Unit,
     onApply: (WatermarkField, WatermarkStyle, Boolean, Boolean) -> Unit,
 ) {
-    var draft by remember(field.id) { mutableStateOf(field) }
+    // 地址来源与手填坐标分开：展开完整地点、恢复跟随时始终能读到原始值。
+    var draft by remember(field.id) { mutableStateOf(field.copy(customCoordinates = null)) }
+    var input by remember(field.id) { mutableStateOf(field.customCoordinates?.let(CoordinateInput::from)) }
     var style by remember(field.id) { mutableStateOf(initialStyle) }
     var typed by remember(field.id) { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf(false) }
@@ -65,8 +70,12 @@ internal fun LocationFieldDialog(
     val palette = MaterialTheme.colorScheme
     val address = picked ?: dynamic.addressParts
     val canDetail = !manual && (address.hasStructured() || address.hasCoords())
+    val canSubmit = !style.showLatLng || input == null || input?.point != null
     fun apply(save: Boolean) {
-        val result = if (picked == null) draft else draft.copy(value = loc.address)
+        if (!canSubmit) return
+        // 隐藏坐标行会保留已填好的数值，未完成的输入不会写入工程。
+        val custom = input?.let { it.point ?: field.customCoordinates }
+        val result = draft.copy(value = if (picked == null) draft.value else loc.address, customCoordinates = custom)
         onApply(result, style, false, save)
     }
 
@@ -165,14 +174,21 @@ internal fun LocationFieldDialog(
                         onHiddenChange = { style = style.copy(addressHidden = it) },
                     )
                 }
-                CoordinatesPanel(style, loc.coordinates, manual) { enabled, format ->
+                CoordinatesPanel(style, loc.coordinates, manual, input,
+                    onCustom = { custom ->
+                        stopEditing()
+                        input = if (custom) CoordinateInput.from(draft.sourceCoordinates(dynamic, style)) else null
+                        style = style.copy(coordinateStyle = style.coordinates)
+                    },
+                    onInput = { input = it },
+                ) { enabled, format ->
                     stopEditing()
                     style = style.copy(showLatLng = enabled, coordinateStyle = format)
                 }
             }
         },
         confirmButton = {
-            FieldActions(onDismiss, onPrimary = { apply(true) }, onApply = { apply(false) },
+            FieldActions(onDismiss, onPrimary = { apply(true) }, onApply = { apply(false) }, enabled = canSubmit,
                 onReset = { onApply(draft.copy(value = "", pickedAddress = null), initialStyle, true, false) })
         },
     )
@@ -195,6 +211,9 @@ private fun CoordinatesPanel(
     style: WatermarkStyle,
     coords: String?,
     manual: Boolean,
+    input: CoordinateInput?,
+    onCustom: (Boolean) -> Unit,
+    onInput: (CoordinateInput) -> Unit,
     onChange: (Boolean, CoordinateStyle) -> Unit,
 ) {
     val palette = MaterialTheme.colorScheme
@@ -211,7 +230,8 @@ private fun CoordinatesPanel(
         ) {
             Column(Modifier.weight(1f).padding(end = 6.dp)) {
                 Text(I18n.t("经纬度"), style = MaterialTheme.typography.titleSmall)
-                if (!enabled) Text(I18n.t("在地址下方单独显示"), style = MaterialTheme.typography.bodySmall,
+                if (!enabled) Text(I18n.t(if (input?.point != null) "已隐藏自定义坐标" else "在地址下方单独显示"),
+                    style = MaterialTheme.typography.bodySmall,
                     color = palette.onSurfaceVariant)
             }
             Switch(checked = enabled, onCheckedChange = null)
@@ -219,12 +239,30 @@ private fun CoordinatesPanel(
         if (enabled) {
             Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (coords == null) Text(
-                    I18n.t(if (manual) "手填地址未含坐标，可搜索地点" else "此地点暂无坐标"),
-                    style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant,
-                )
-                val sample = coords ?: (I18n.t("示例") + "  " + options.format(23.1291, 113.2644))
-                Text(sample, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                ChoiceBar(listOf(I18n.t("跟随地点"), I18n.t("自定义")), if (input == null) 0 else 1) {
+                    // 重复点选当前模式不能清空尚未提交的数值。
+                    if ((it == 1) != (input != null)) onCustom(it == 1)
+                }
+                val sample = if (input == null) {
+                    if (coords == null) Text(
+                        I18n.t(if (manual) "手填地址未含坐标，可搜索地点或自定义" else "此地点暂无坐标，可自定义"),
+                        style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant,
+                    )
+                    coords ?: (I18n.t("示例") + "  " + options.format(23.1291, 113.2644))
+                } else {
+                    Text(I18n.t("请输入十进制度。仅修改水印，不改变地址和导航二维码。"),
+                        style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant)
+                    CoordinateEntry(I18n.t("纬度"), input.latitude, input.latitudeError, ImeAction.Next) {
+                        onInput(input.copy(latitude = it))
+                    }
+                    CoordinateEntry(I18n.t("经度"), input.longitude, input.longitudeError, ImeAction.Done) {
+                        onInput(input.copy(longitude = it))
+                    }
+                    if (input.point == null) Text(I18n.t("纬度须在 −90 到 90 之间，经度须在 −180 到 180 之间。"),
+                        style = MaterialTheme.typography.bodySmall, color = palette.error)
+                    input.point?.let { options.format(it) }
+                }
+                if (sample != null) Text(sample, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                     .background(palette.primaryContainer).padding(horizontal = 5.dp, vertical = 10.dp),
                     color = palette.onPrimaryContainer, textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -247,6 +285,30 @@ private fun CoordinatesPanel(
             }
         }
     }
+}
+
+@Composable
+private fun CoordinateEntry(
+    label: String,
+    value: String,
+    invalid: Boolean,
+    action: ImeAction,
+    onValue: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = value, onValueChange = onValue,
+        modifier = Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text(label) }, isError = invalid && value.isNotBlank(),
+        shape = RoundedCornerShape(12.dp), textStyle = MaterialTheme.typography.bodyMedium,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = action),
+        trailingIcon = {
+            val description = label + " · " + I18n.t("切换正负号")
+            IconButton(onClick = { onValue(value.flipCoordinateSign()) },
+                modifier = Modifier.semantics { contentDescription = description }) {
+                Text("±", style = MaterialTheme.typography.titleLarge)
+            }
+        },
+    )
 }
 
 @Composable
