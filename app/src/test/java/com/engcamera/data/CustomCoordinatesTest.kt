@@ -43,7 +43,7 @@ class CustomCoordinatesTest {
 
     @Test fun prefillUsesRealPointWithoutRoundingOrSwappingAxes() {
         val raw = WatermarkCoordinates(0.00000012, -123.987654321)
-        val source = gps.copy(addressParts = gps.addressParts.copy(lat = raw.latitude, lng = raw.longitude))
+        val source = gps.copy(navigationFix = raw.latitude to raw.longitude)
         val dms = style.copy(coordinateStyle = CoordinateStyle(CoordinateFormat.DMS, true, 0))
         val input = CoordinateInput.from(field.sourceCoordinates(source, dms))
         assertEquals("0.00000012", input.latitude)
@@ -119,7 +119,7 @@ class CustomCoordinatesTest {
             style = style.copy(coordinateStyle = CoordinateStyle(CoordinateFormat.DMS, true, 0)))
         val hidden = state.copy(fields = listOf(location.copy(enabled = false), qr),
             style = style.copy(showLatLng = false))
-        assertEquals("https://engcamera.vgcad.com/nav/?lat=23.126435&lng=113.269715", state.navigationStamp(gps)?.url)
+        assertEquals("https://engcamera.vgcad.com/nav/?lat=23.129112&lng=113.264385&map=gcj02", state.navigationStamp(gps)?.url)
         assertEquals(state.navigationStamp(gps), hidden.navigationStamp(DynamicValues()))
         assertNull(state.copy(fields = listOf(location, qr.copy(enabled = false))).navigationStamp(gps))
         assertNull(state.copy(fields = listOf(location)).navigationStamp(gps))

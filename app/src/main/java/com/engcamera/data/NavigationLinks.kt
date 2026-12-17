@@ -1,55 +1,17 @@
 package com.engcamera.data
 
-import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
-
-/**
- * 只把终点坐标写入二维码，起点由扫码者的地图获取。自定义、地点检索和系统定位
- * 均传入 WGS-84，官网选择页接收转换后的终点，网页不可再次转换。
- */
+/** 链接只写一组 WGS-84 终点。官网显示、复制使用原值，地图按钮按标记转换。 */
 object NavigationLinks {
-    internal fun valid(latitude: Double, longitude: Double): Boolean =
+    internal fun valid(latitude: Double, longitude: Double, decimals: Int = 6): Boolean =
         latitude in -90.0..90.0 && longitude in -180.0..180.0 &&
-            (abs(latitude) >= 0.0000005 || abs(longitude) >= 0.0000005)
+            !(CoordinateStyle.roundsToZero(latitude, decimals) && CoordinateStyle.roundsToZero(longitude, decimals))
 
-    fun url(latitude: Double, longitude: Double): String? {
-        if (!valid(latitude, longitude)) return null
-
-        val (lat, lng) = if (usesGcj02(latitude, longitude)) {
-            toGcj02(latitude, longitude)
-        } else {
-            latitude to longitude
-        }
-        // 不受手机语言影响，始终使用 ASCII 小数点，官网约定先纬度、后经度。
-        val y = String.format(Locale.US, "%.6f", lat)
-        val x = String.format(Locale.US, "%.6f", lng)
-        return "https://engcamera.vgcad.com/nav/?lat=$y&lng=$x"
-    }
-
-    /** 常用的 WGS-84 → GCJ-02 离线近似。先算南北、东西偏移（米），再按当地曲率换算成角度。 */
-    private fun toGcj02(lat: Double, lng: Double): Pair<Double, Double> {
-        val x = lng - 105.0
-        val y = lat - 35.0
-        val root = sqrt(abs(x))
-        val wave = (20 * sin(6 * PI * x) + 20 * sin(2 * PI * x)) * 2 / 3
-        val north = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * root + wave +
-            (20 * sin(PI * y) + 40 * sin(PI * y / 3) + 160 * sin(PI * y / 12) + 320 * sin(PI * y / 30)) * 2 / 3
-        val east = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * root + wave +
-            (20 * sin(PI * x) + 40 * sin(PI * x / 3) + 150 * sin(PI * x / 12) + 300 * sin(PI * x / 30)) * 2 / 3
-
-        val a = 6378245.0
-        val e2 = 0.006693421622965943
-        val radians = Math.toRadians(lat)
-        val s = sin(radians)
-        val w2 = 1 - e2 * s * s
-        val primeVertical = a / sqrt(w2)
-        val meridian = primeVertical * (1 - e2) / w2
-        return lat + Math.toDegrees(north / meridian) to
-            lng + Math.toDegrees(east / (primeVertical * cos(radians)))
+    fun url(latitude: Double, longitude: Double, decimals: Int = 6): String? {
+        if (!valid(latitude, longitude, decimals)) return null
+        val lat = CoordinateStyle.signedDegrees(latitude, decimals)
+        val lng = CoordinateStyle.signedDegrees(longitude, decimals)
+        val map = if (usesGcj02(latitude, longitude)) "&map=gcj02" else ""
+        return "https://engcamera.vgcad.com/nav/?lat=$lat&lng=$lng$map"
     }
 
     /** 单一矩形会误转东京以西的日韩、越南、台湾等地。用射线法近似判断地图偏移覆盖区。 */

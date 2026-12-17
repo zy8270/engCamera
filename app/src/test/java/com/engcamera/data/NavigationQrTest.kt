@@ -55,7 +55,7 @@ class NavigationQrTest {
             val restored = Json.decodeFromString<WatermarkState>(stored).withNavigationField()
             assertEquals(s, restored)
             assertFalse(stored.contains("23.129112"))
-            val expected = "https://engcamera.vgcad.com/nav/?lat=23.126435&lng=113.269715"
+            val expected = "https://engcamera.vgcad.com/nav/?lat=23.129112&lng=113.264385&map=gcj02"
             assertEquals(NavigationStamp(expected, pos, style), restored.navigationStamp(fix))
         }
     }
@@ -122,14 +122,14 @@ class NavigationQrTest {
         val raw = """{"id":"q","type":"NAV_QR","label":"码","value":"","enabled":true,"navTarget":"BAIDU"}"""
         val restored = Json { ignoreUnknownKeys = true }.decodeFromString<WatermarkField>(raw)
         val state = WatermarkState(fields = listOf(restored)).withNavigationField()
-        assertEquals("https://engcamera.vgcad.com/nav/?lat=23.126435&lng=113.269715", state.navigationStamp(fix)?.url)
+        assertEquals("https://engcamera.vgcad.com/nav/?lat=23.129112&lng=113.264385&map=gcj02", state.navigationStamp(fix)?.url)
         assertFalse("navTarget" in Json.encodeToString(state))
     }
 
     @Test fun selectedPointWinsOverGpsEvenWhenAddressIsHidden() {
         val selected = location.copy(value = "工地", pickedAddress = AddressParts(lat = 33.610160, lng = 119.015285))
         val s = WatermarkState(fields = listOf(selected, nav), style = WatermarkStyle(showLatLng = false))
-        assertEquals("https://engcamera.vgcad.com/nav/?lat=33.608765&lng=119.020742", s.navigationStamp(fix)?.url)
+        assertEquals("https://engcamera.vgcad.com/nav/?lat=33.610160&lng=119.015285&map=gcj02", s.navigationStamp(fix)?.url)
         assertEquals(s.navigationStamp(fix), s.navigationStamp(DynamicValues()))
         assertTrue(s.hasVisibleFields(s.navigationStamp(fix)))
     }

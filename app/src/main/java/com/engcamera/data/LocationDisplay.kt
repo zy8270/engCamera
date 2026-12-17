@@ -9,7 +9,7 @@ import kotlin.math.roundToLong
 @Serializable
 data class WatermarkCoordinates(val latitude: Double, val longitude: Double)
 
-/** 仅影响水印文字。地址、原始经纬度、照片快照和导航链接都保留原始精度和顺序。 */
+/** 显示格式不改写原始坐标。导航链接始终用有符号十进制度，纬度、经度分开编码。 */
 @Serializable
 enum class CoordinateFormat(val label: String, val minDecimals: Int) {
     DECIMAL("十进制度", 4),
@@ -26,6 +26,12 @@ data class CoordinateStyle(
     val precision: Int = 2,
 ) {
     val decimals: Int get() = format.minDecimals + precision.coerceIn(0, 2)
+
+    // 十进制度与带方位共用显示精度。度分、度分秒的位数属于分或秒，不能套到十进制度上。
+    internal val decimalPlacesForQr: Int get() = when (format) {
+        CoordinateFormat.DECIMAL, CoordinateFormat.DIRECTION -> decimals
+        CoordinateFormat.DM, CoordinateFormat.DMS -> 6
+    }
 
     fun format(lat: Double, lng: Double): String? {
         if (!NavigationLinks.valid(lat, lng)) return null
@@ -47,9 +53,10 @@ data class CoordinateStyle(
     private fun component(value: Double, direction: Char): String {
         val n = decimals
         val factor = when (format) {
+            CoordinateFormat.DECIMAL -> return signedDegrees(value, n)
+            CoordinateFormat.DIRECTION -> return signedDegrees(abs(value), n) + "°" + direction
             CoordinateFormat.DM -> 60L
             CoordinateFormat.DMS -> 3600L
-            else -> 1L
         }
         val scale = POWERS[n]
         // 先对整个角度取整再拆分，59.999… 自动向分、度进位，避免显示 60 秒。
@@ -57,17 +64,25 @@ data class CoordinateStyle(
         val units = ticks / scale
         val fraction = if (n == 0) "" else "." + (ticks % scale).toString().padStart(n, '0')
         val degrees = units / factor
-        val minute = ((units / (factor / 60).coerceAtLeast(1)) % 60).toString().padStart(2, '0')
-        return when (format) {
-            CoordinateFormat.DECIMAL -> (if (value < 0 && ticks > 0) "-" else "") + degrees + fraction
-            CoordinateFormat.DIRECTION -> "$degrees$fraction°$direction"
-            CoordinateFormat.DM -> "$degrees°$minute$fraction′$direction"
-            CoordinateFormat.DMS -> "$degrees°$minute′${(units % 60).toString().padStart(2, '0')}$fraction″$direction"
-        }
+        val minute = ((units / (factor / 60)) % 60).toString().padStart(2, '0')
+        return if (format == CoordinateFormat.DM) "$degrees°$minute$fraction′$direction"
+            else "$degrees°$minute′${(units % 60).toString().padStart(2, '0')}$fraction″$direction"
     }
 
-    private companion object {
-        val POWERS = longArrayOf(1, 10, 100, 1000, 10000, 100000, 1000000)
+    companion object {
+        // 直接复用水印的取整、进位及负零规则，不能从已经交换顺序的显示文本反推坐标。
+        internal fun signedDegrees(value: Double, decimals: Int): String {
+            val n = decimals.coerceIn(4, 6)
+            val scale = POWERS[n]
+            val ticks = (abs(value) * scale).roundToLong()
+            val sign = if (value < 0 && ticks > 0) "-" else ""
+            return sign + (ticks / scale) + "." + (ticks % scale).toString().padStart(n, '0')
+        }
+
+        internal fun roundsToZero(value: Double, decimals: Int) =
+            (abs(value) * POWERS[decimals.coerceIn(4, 6)]).roundToLong() == 0L
+
+        private val POWERS = longArrayOf(1, 10, 100, 1000, 10000, 100000, 1000000)
     }
 }
 
@@ -134,12 +149,15 @@ fun assembleAddress(
 ): String = parts.locationSource(order, hidden, dotSep).display(showCoords, CoordinateStyle()).text
 
 private fun DynamicValues.automaticLocation(style: WatermarkStyle): LocationSourceText {
+    // 反查地址可以缓存，坐标行必须优先使用与导航码同一帧的定位（相册为原图 EXIF）。
+    val fix = navigationFix?.takeIf { NavigationLinks.valid(it.first, it.second) }
     val p = addressParts
     if (p.hasStructured() || p.hasCoords() || p.rawLine.isNotBlank()) {
-        return p.locationSource(style.addressOrder, style.addressHidden, style.addressDotSep)
+        val source = p.locationSource(style.addressOrder, style.addressHidden, style.addressDotSep)
+        return if (fix == null) source else source.copy(point = fix)
     }
     val legacy = splitLocation(location)
-    val point = legacy.point ?: navigationFix?.takeIf { NavigationLinks.valid(it.first, it.second) }
+    val point = fix ?: legacy.point
     val text = when {
         point != null && location in listOf("", "未获取定位", "定位中…") -> ""
         location.isBlank() -> I18n.t("未获取定位")

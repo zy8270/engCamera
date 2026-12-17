@@ -155,7 +155,7 @@ import com.engcamera.data.WatermarkState
 import com.engcamera.data.WatermarkStyle
 import com.engcamera.data.addressKeyLabel
 import com.engcamera.data.locationLines
-import com.engcamera.data.navigationPoint
+import com.engcamera.data.navigationUrl
 import com.engcamera.data.parseAddressKeys
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.TemplateBackend
@@ -451,7 +451,9 @@ fun EditorScreen(
     var draggingId by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val locationField = state.fields.firstOrNull { it.type == FieldType.LOCATION }
-    val hasNavPoint = navigationPoint(locationField, dynamic) != null
+    val hasNavPoint = remember(locationField, dynamic.navigationFix, state.style) {
+        navigationUrl(locationField, dynamic, state.style) != null
+    }
     // 位置与二维码是一组。无位置字段的导入模板仍保留独立的二维码入口。
     val qrField = state.fields.firstOrNull { it.type == FieldType.NAV_QR }
     val attachedQr = qrField.takeIf { locationField != null }

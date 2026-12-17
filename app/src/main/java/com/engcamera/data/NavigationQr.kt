@@ -120,7 +120,7 @@ internal fun WatermarkState.needsNavigationFix(): Boolean {
     return location?.customCoordinates == null && location?.pickedAddress == null && location?.value.isNullOrBlank()
 }
 
-/** 先选来源再校验，手填点无效时也不能泄露实际位置。文字显隐、格式和精度不影响终点。 */
+/** 先选来源再校验，手填点无效时也不能泄露实际位置。选择坐标来源时不依赖文字显隐、顺序和格式。 */
 internal fun navigationPoint(locationField: WatermarkField?, dynamic: DynamicValues): Pair<Double, Double>? {
     val custom = locationField?.customCoordinates
     val picked = locationField?.pickedAddress
@@ -134,12 +134,19 @@ internal fun navigationPoint(locationField: WatermarkField?, dynamic: DynamicVal
     return point.takeIf { NavigationLinks.valid(lat, lng) }
 }
 
+internal fun navigationUrl(field: WatermarkField?, dynamic: DynamicValues, style: WatermarkStyle): String? {
+    val (lat, lng) = navigationPoint(field, dynamic) ?: return null
+    val decimals = if (field?.enabled == true && style.showLatLng) style.coordinates.decimalPlacesForQr else 6
+    return NavigationLinks.url(lat, lng, decimals)
+}
+
 internal data class NavigationStamp(val url: String, val position: Int, val style: NavigationQrStyle)
 
 internal fun WatermarkState.navigationStamp(dynamic: DynamicValues): NavigationStamp? {
     val qr = fields.firstOrNull { it.type == FieldType.NAV_QR && it.enabled } ?: return null
-    val (lat, lng) = navigationPoint(fields.firstOrNull { it.type == FieldType.LOCATION }, dynamic) ?: return null
-    return NavigationStamp(NavigationLinks.url(lat, lng) ?: return null, qr.navPosition, qr.navStyle.normalized())
+    val location = fields.firstOrNull { it.type == FieldType.LOCATION }
+    val url = navigationUrl(location, dynamic, style) ?: return null
+    return NavigationStamp(url, qr.navPosition, qr.navStyle.normalized())
 }
 
 /** 所有照片保存路径和预览使用同一判定。仅有码但缺坐标时不额外输出一张相同的图。 */

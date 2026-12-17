@@ -75,13 +75,42 @@ class LocationDisplayTest {
         assertNull(f.format(0.0,0.0))
     }
 
-    @Test fun appearanceIsIndependentOfNavigationDestination() {
-        val state = WatermarkState(fields=listOf(loc, defaultNavigationField().copy(enabled=true)),style=style)
-        val url = requireNotNull(state.navigationStamp(gps)).url
-        for (format in CoordinateFormat.entries) for (order in listOf(true,false)) for (n in 0..2) {
-            val updated = style.copy(coordinateStyle=CoordinateStyle(format,order,n))
-            assertEquals(url, state.copy(style=updated).navigationStamp(gps)?.url)
+    @Test fun automaticLocationUsesCaptureFixBeforeCachedOrLegacyAddressCoordinates() {
+        val state = WatermarkState(fields = listOf(loc, defaultNavigationField().copy(enabled = true)), style = style)
+        val fix = 23.129112 to 113.264385
+        for (parts in listOf(point, AddressParts(), AddressParts(city = "广州"))) {
+            val moved = gps.copy(addressParts = parts, navigationFix = fix)
+            assertEquals("23.129112, 113.264385", loc.locationLines(moved, style).coordinates)
+            assertEquals(WatermarkCoordinates(fix.first, fix.second), loc.sourceCoordinates(moved, style))
+            assertEquals("https://engcamera.vgcad.com/nav/?lat=23.129112&lng=113.264385&map=gcj02",
+                state.navigationStamp(moved)?.url)
         }
+        // 失去可用定位时，地址缓存只能提供文字，不能冒充导航点。
+        assertNull(state.navigationStamp(gps.copy(navigationFix = null)))
+    }
+
+    @Test fun formattingKeepsAxesAndMatchesDecimalPrecisionWithoutRoundingMinutesAsDegrees() {
+        val state = WatermarkState(fields = listOf(loc, defaultNavigationField().copy(enabled = true)), style = style)
+        val sample = gps.copy(navigationFix = 23.129112 to 113.264385)
+        for (format in CoordinateFormat.entries) for (order in listOf(true, false)) for (n in 0..2) {
+            val updated = style.copy(coordinateStyle = CoordinateStyle(format, order, n))
+            val digits = if (format == CoordinateFormat.DECIMAL || format == CoordinateFormat.DIRECTION) n else 2
+            val lat = listOf("23.1291", "23.12911", "23.129112")[digits]
+            val lng = listOf("113.2644", "113.26439", "113.264385")[digits]
+            assertEquals("https://engcamera.vgcad.com/nav/?lat=$lat&lng=$lng&map=gcj02",
+                state.copy(style = updated).navigationStamp(sample)?.url)
+            if (format == CoordinateFormat.DECIMAL) {
+                assertEquals(if (order) "$lng, $lat" else "$lat, $lng", loc.locationLines(sample, updated).coordinates)
+            }
+        }
+    }
+
+    @Test fun qrAndTextRoundNegativeZeroAndCarryIdentically() {
+        val state = WatermarkState(fields = listOf(loc, defaultNavigationField().copy(enabled = true)), style = style)
+        val values = gps.copy(navigationFix = -0.0000002 to -113.99999999)
+        assertEquals("0.000000, -114.000000", loc.locationLines(values, style).coordinates)
+        assertEquals("https://engcamera.vgcad.com/nav/?lat=0.000000&lng=-114.000000", state.navigationStamp(values)?.url)
+        assertNull(NavigationLinks.url(0.000001, -0.000001, 4))
     }
 
     @Test fun snapshotsAndOldStyles() {

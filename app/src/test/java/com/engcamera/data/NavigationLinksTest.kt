@@ -22,13 +22,13 @@ class NavigationLinksTest {
         assertEquals("lat=51.500000&lng=0.000000", website(51.5, 0.0))
     }
 
-    @Test fun mainlandAndSarDestinationsUseGcj02Once() {
-        // 固定 WGS-84 样本，按独立实现 coordtransform 2.1.2 核对至小数点后六位。
-        assertEquals("lat=23.126435&lng=113.269715", website(23.129112, 113.264385)) // 广州
-        assertEquals("lat=33.608765&lng=119.020742", website(33.610160, 119.015285)) // 淮安
-        assertEquals("lat=20.029924&lng=110.335561", website(20.031971, 110.331190)) // 海口
-        assertEquals("lat=22.316554&lng=114.174328", website(22.319303, 114.169361)) // 香港
-        assertEquals("lat=22.195806&lng=113.548976", website(22.198745, 113.543873)) // 澳门
+    @Test fun mainlandAndSarLinksPreserveSourceAndRequestConversionOnlyForMapButtons() {
+        // 读码得到的经纬度必须与水印一致，不能在写入二维码时提前转换。
+        assertEquals("lat=23.129112&lng=113.264385&map=gcj02", website(23.129112, 113.264385)) // 广州
+        assertEquals("lat=33.610160&lng=119.015285&map=gcj02", website(33.610160, 119.015285)) // 淮安
+        assertEquals("lat=20.031971&lng=110.331190&map=gcj02", website(20.031971, 110.331190)) // 海口
+        assertEquals("lat=22.319303&lng=114.169361&map=gcj02", website(22.319303, 114.169361)) // 香港
+        assertEquals("lat=22.198745&lng=113.543873&map=gcj02", website(22.198745, 113.543873)) // 澳门
     }
 
     @Test fun outsideMapOffsetAreaPreservesGpsEvenInsideBoundingRectangle() {
@@ -43,7 +43,7 @@ class NavigationLinksTest {
         val original = Locale.getDefault()
         try {
             Locale.setDefault(Locale.GERMANY)
-            assertEquals("https://engcamera.vgcad.com/nav/?lat=39.916404&lng=116.410244",
+            assertEquals("https://engcamera.vgcad.com/nav/?lat=39.915000&lng=116.404000&map=gcj02",
                 NavigationLinks.url(39.915, 116.404))
         } finally {
             Locale.setDefault(original)

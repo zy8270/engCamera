@@ -262,7 +262,7 @@ private fun CoordinatesPanel(
                     if (point == null) {
                         Text(I18n.t("纬度须在 −90 到 90 之间，经度须在 −180 到 180 之间。"),
                             style = MaterialTheme.typography.bodySmall, color = palette.error)
-                    } else if (!NavigationLinks.valid(point.latitude, point.longitude)) {
+                    } else if (!NavigationLinks.valid(point.latitude, point.longitude, options.decimalPlacesForQr)) {
                         Text(I18n.t("此坐标仅显示为文字，无法生成导航码。"),
                             style = MaterialTheme.typography.bodySmall, color = palette.error)
                     }
