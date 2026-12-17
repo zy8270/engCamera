@@ -80,12 +80,12 @@ jobs:
           APK: ${{ steps.apk.outputs.apk }}
         run: |
           set -euo pipefail
-          # 版本化路径：历史版本永久可下（R2 无 egress 费用，留着不影响成本）
+          # 同版本可能更换 APK，使用摘要区分下载缓存，裸链接允许重新验证。
           KEY="releases/${TAG}/${APK}"
           aws s3 cp "dist/${APK}" "s3://${BUCKET}/${KEY}" \
             --endpoint-url "$R2_ENDPOINT" \
             --content-type application/vnd.android.package-archive \
-            --cache-control "public, max-age=31536000, immutable"
+            --cache-control "public, max-age=300, must-revalidate"
           echo "uploaded: $KEY"
 
           # 固定别名：README / 手动分享用这个地址，永远指向最新版。
@@ -122,7 +122,7 @@ jobs:
             "sizeBytes": ${SIZE},
             "sha256": "${SHA256}",
             "publishedAt": "${PUBLISHED}",
-            "downloadUrl": "${R2_PUBLIC_BASE}/releases/${TAG}/${APK}",
+            "downloadUrl": "${R2_PUBLIC_BASE}/releases/${TAG}/${APK}?sha256=${SHA256}",
             "releaseUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}",
             "source": "r2"
           }
@@ -142,7 +142,7 @@ jobs:
           SHA256: ${{ steps.apk.outputs.sha256 }}
         run: |
           set -euo pipefail
-          URL="${R2_PUBLIC_BASE}/releases/${TAG}/${APK}"
+          URL="${R2_PUBLIC_BASE}/releases/${TAG}/${APK}?sha256=${SHA256}"
           # 边缘节点可能有传播延迟，重试几次
           for i in 1 2 3 4 5; do
             CODE=$(curl -s -o /tmp/dl.apk -w '%{http_code}' -L "$URL" || true)

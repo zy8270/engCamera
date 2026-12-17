@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.71/engCamera-v0.6.71-373.apk">⬇️ Download v0.6.71 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.71/engCamera-v0.6.71-373.apk?sha256=70d87ff9ea36b6f5b45dc241a0d8088ffb6a1070d75875584cdce842b017ab48">⬇️ Download v0.6.71 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -19,6 +19,8 @@ A personal-use Android camera for engineering work: watermarks are previewed liv
 **v0.6.71 · 373** · 2026-12-17 · [engCamera-v0.6.71-373.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.71/engCamera-v0.6.71-373.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
 ## Using v0.6.71
+
+**Same-version fix.** If the QR coordinates differ from your watermark, download the APK again and install it over your current copy. Existing photos retain their original codes.
 
 **Want to direct your team to a specific entrance?** Turn on **Navigation QR code** and enter the coordinates of that entrance. Tap the watermark, open **Location**, switch on **Coordinates** and select **Custom**. Enter latitude and longitude in WGS-84 decimal degrees. For example, enter `23.1291` for latitude and `113.2644` for longitude. Use **±** for southern or western coordinates. Check the preview and tap **OK & Save**.
 
@@ -74,7 +76,7 @@ These screens show the new layout with demo photos. [Illustrated collage guide i
 
 [Open the illustrated guide in Chinese](https://engcamera.vgcad.com/wiki/fields#navigation-qr)
 
-1. In **Location**, enter custom coordinates or select **Use location** to follow a selected place or automatic fix. A typed address alone cannot generate a code. In applicable parts of mainland China, the app converts WGS-84 to GCJ-02 for the map link.
+1. In **Location**, enter custom coordinates or select **Use location** to follow a selected place or automatic fix. A typed address alone cannot generate a code. The QR code, scan page and clipboard use the WGS-84 coordinates from the watermark. Only the map links convert coordinates to GCJ-02 where needed.
 2. Turn on **Navigation QR code**. This permanent field starts turned off. Tap its name to choose a position inside the photo or adjust the size from 17% to 36%. The defaults are the top right and 19%. Use the same panel to change opacity (30%–100%, default 50%), color and the caption. Edit or clear the default caption “扫码导航” (“Scan for directions”). Captions can contain up to 12 characters. Saving the style leaves the switch unchanged.
 3. Check the preview for the code before shooting. If a busy background or image compression makes scanning difficult, move the code to a clearer area, enlarge it or raise opacity to 70% or more.
 4. The recipient can scan the code in WeChat or press and hold the photo to recognize it. The engCamera website offers Amap, Baidu Maps, Tencent Maps and Apple Maps. Choose a map, check the destination and start navigation. In Baidu Maps, tap **到这去** (“Directions to here”) on the destination marker. If WeChat cannot launch the map app, use its top-right menu to open the page in a browser.
@@ -164,7 +166,7 @@ When enabled, the app copies the remaining camera JPEGs to the collage folder in
 - **Time format**: the time field offers 11 display formats (`yyyy-MM-dd HH:mm:ss`, date + weekday + time, date + weekday, date only, dot-separated date, time only, …) with a live sample; picking one applies immediately and reformats the input. Shown only for templates that render the time as a single line (fixed-layout templates such as punch-clock / patrol are unaffected). **Time picker** (v0.6.55): the square button next to the time input opens a **calendar (tap a day to confirm) → hour/minute wheel** two-step picker, much faster than spinning the system clock face; the result is written back in the current format
 - **Place search** uses a 5 km radius for categories such as convenience stores, supermarkets and pharmacies, sorted by straight-line distance. Specific names, streets and street numbers use a 50 km radius and rank by relevance and distance. Local searches stay within the chosen radius. Choose **Any area** to look farther away. Without a location fix you can search across regions or use your typed text. Coverage depends on available map data.
 - **Results and history** show available place names, full addresses and coordinates, with long lines wrapped. Watermark settings apply only after you pick a place. If you hide every address component, enabling one again restores it from the selected place. Tap an empty search box to see history or remove individual entries.
-- **Location and coordinates** have separate controls. Toggle or drag address components. Coordinates appear on a new line and can follow the location or use custom values. Choose decimal degrees, degrees with compass directions, degrees and minutes, or degrees, minutes and seconds. Adjust order and precision without changing the navigation destination.
+- **Location and coordinates** have separate controls. Toggle or drag address components. Coordinates appear on a new line and can follow the location or use custom values. Choose decimal degrees, degrees with compass directions, degrees and minutes, or degrees, minutes and seconds. The QR code matches the displayed decimal precision. For minutes, seconds or hidden coordinates, it uses six decimal places in degrees.
 - **Auto location + Chinese addresses**: multi-device fallback chain (system Geocoder structured fields → online reverse-geocode), degrades to coordinates offline; address/weather cached across restarts; refresh shows a loading spinner. Automatic navigation codes keep requesting location updates in the foreground. See “Location strategy & battery” below.
 - **Auto weather + emoji**: fetched with location (e.g. "☀️ 晴 26℃"), flat emoji per condition (sunny/cloudy/overcast/rain/snow/storm/fog…), toggleable, manual entry & refresh supported
 - **Failure reasons surfaced** (v0.6.36): when location or weather fails, a **red error line** is appended under "Auto location: …" / "Auto weather: …" (e.g. `⚠ Last error: TIMEOUT_8000ms`, `DNS_FAIL`, `NULL_FIX`, `REFRESH_TIMEOUT`), with the previous value still shown above — so you can tell "the last value" from "why this refresh didn't update"
