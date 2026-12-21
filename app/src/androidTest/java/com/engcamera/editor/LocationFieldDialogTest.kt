@@ -48,6 +48,18 @@ class LocationFieldDialogTest {
         }
     }
 
+    @Test fun continuousSwitchFollowsTheEntireCoordinatesPanel() {
+        show()
+        val coordinates = compose.onNodeWithContentDescription("显示经纬度")
+        val tracking = compose.onNode(toggle)
+        tracking.performScrollTo().assertIsOff()
+        assertTrue(tracking.getUnclippedBoundsInRoot().top >= coordinates.getUnclippedBoundsInRoot().bottom)
+        coordinates.performScrollTo().performClick()
+        tracking.performScrollTo().assertIsOff()
+        val precision = compose.onNodeWithText("小数位")
+        assertTrue(tracking.getUnclippedBoundsInRoot().top >= precision.getUnclippedBoundsInRoot().bottom)
+    }
+
     @Test fun enablingRequiresWarningAndReplacesTheRefreshButton() {
         show()
         compose.onNode(toggle).assertIsOff().performClick()

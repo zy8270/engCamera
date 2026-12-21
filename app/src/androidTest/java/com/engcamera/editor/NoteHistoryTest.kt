@@ -45,20 +45,23 @@ class NoteHistoryTest {
         }
     }
 
-    @Test fun recentNotesSwipeBothWaysWithoutSelectingAndFillFullTextOnTap() {
+    @Test fun recentNotesSwipeBothWaysAndReachTheLastSavedNoteWithoutExpanding() {
         show()
         val key = SemanticsProperties.HorizontalScrollAxisRange
-        val row = compose.onNode(SemanticsMatcher.keyIsDefined(key) and hasAnyDescendant(hasText(history.first())))
+        val row = compose.onNode(SemanticsMatcher.keyIsDefined(key) and hasScrollToIndexAction())
         row.performScrollTo()
-        compose.onNodeWithText(history[5]).assertDoesNotExist()
         row.performTouchInput { swipeLeft() }
         val afterLeft = row.fetchSemanticsNode().config[key].value()
         assertTrue(afterLeft > 0f)
         row.performTouchInput { swipeRight() }
         assertTrue(row.fetchSemanticsNode().config[key].value() < afterLeft)
         compose.onNode(hasSetTextAction() and hasText("原备注")).assertExists()
-        compose.onNodeWithText(history[4]).performScrollTo().performClick()
-        compose.onNode(hasSetTextAction() and hasText(history[4])).assertIsDisplayed()
+        row.performScrollToIndex(5)
+        compose.onNodeWithText(history[5]).assertIsDisplayed()
+        row.performScrollToIndex(history.lastIndex)
+        compose.onNodeWithText(history.last()).assertIsDisplayed().performClick()
+        compose.onNode(hasSetTextAction() and hasText(history.last())).assertIsDisplayed()
+        compose.onNodeWithText("收起").assertDoesNotExist()
         compose.runOnIdle { assertNull(submitted) }
     }
 

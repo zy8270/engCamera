@@ -2,9 +2,10 @@ package com.engcamera.editor
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -77,11 +78,11 @@ internal fun FieldActions(
     }
 }
 
-/** 最近五条可以横向滑动，展开后查看全部记录和完整内容。 */
+/** 两种布局显示相同的历史记录。收起时横向浏览，展开后查看完整内容。 */
 @Composable
 internal fun FieldHistory(items: List<String>, onSelect: (String) -> Unit) {
     var expanded by remember(items) { mutableStateOf(false) }
-    val recentScroll = rememberScrollState()
+    val recentScroll = rememberLazyListState()
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(10.dp)
     val entry = @Composable { value: String, modifier: Modifier ->
@@ -106,8 +107,12 @@ internal fun FieldHistory(items: List<String>, onSelect: (String) -> Unit) {
         if (expanded) {
             items.forEach { entry(it, Modifier.fillMaxWidth()) }
         } else {
-            Row(Modifier.fillMaxWidth().horizontalScroll(recentScroll), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items.take(5).forEach { entry(it, Modifier.widthIn(max = 180.dp)) }
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                state = recentScroll,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(items) { entry(it, Modifier.widthIn(max = 180.dp)) }
             }
         }
     }

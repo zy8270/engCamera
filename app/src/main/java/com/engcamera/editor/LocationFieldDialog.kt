@@ -179,34 +179,14 @@ internal fun LocationFieldDialog(
                         textStyle = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                if (!frozen) {
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                            .background(palette.surfaceContainerLow)
-                            .toggleable(continuous, role = Role.Switch) { enabled ->
-                                stopEditing()
-                                if (enabled) confirmContinuous = true else continuous = false
-                            }
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f).padding(end = 6.dp)) {
-                            Text(I18n.t("持续定位"), style = MaterialTheme.typography.titleSmall)
-                            Text(I18n.t("拍摄时高精度刷新，按工程保存"),
-                                style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant)
-                        }
-                        Switch(checked = continuous, onCheckedChange = null)
-                    }
-                    if (continuous && !preciseLocationGranted) {
-                        LocationHintInline(I18n.t("高精度定位需要允许使用精确位置"), I18n.t("去授权"), onRequestPrecision)
-                    } else if (auto && !busy) {
-                        when {
-                            hint != null && hintAction != null -> LocationHintInline(hint, hintAction, onHint)
-                            hint != null -> LocationHintInline(
-                                if (continuous) I18n.t("暂时无法获取定位，请稍候") else hint, null, onHint,
-                            )
-                            error.isNotBlank() -> ErrorLine(I18n.t("上次失败：{e}").replace("{e}", error))
-                        }
+                val needsPrecision = continuous && !preciseLocationGranted
+                if (!frozen && auto && !busy && !needsPrecision) {
+                    when {
+                        hint != null && hintAction != null -> LocationHintInline(hint, hintAction, onHint)
+                        hint != null -> LocationHintInline(
+                            if (continuous) I18n.t("暂时无法获取定位，请稍候") else hint, null, onHint,
+                        )
+                        error.isNotBlank() -> ErrorLine(I18n.t("上次失败：{e}").replace("{e}", error))
                     }
                 }
                 if (!manual) {
@@ -226,6 +206,28 @@ internal fun LocationFieldDialog(
                 ) { enabled, format ->
                     stopEditing()
                     style = style.copy(showLatLng = enabled, coordinateStyle = format)
+                }
+                if (!frozen) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceContainerLow)
+                            .toggleable(continuous, role = Role.Switch) { enabled ->
+                                stopEditing()
+                                if (enabled) confirmContinuous = true else continuous = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                            Text(I18n.t("持续定位"), style = MaterialTheme.typography.titleSmall)
+                            Text(I18n.t("拍摄时高精度刷新，按工程保存"),
+                                style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant)
+                        }
+                        Switch(checked = continuous, onCheckedChange = null)
+                    }
+                    if (needsPrecision) {
+                        LocationHintInline(I18n.t("高精度定位需要允许使用精确位置"), I18n.t("去授权"), onRequestPrecision)
+                    }
                 }
             }
         },

@@ -684,7 +684,7 @@ class WatermarkRepository(private val context: Context) {
             s
         }
 
-    /** 记录一次字段填写历史（按标签去重、保最新 5 条） */
+    /** 记录一次字段填写历史（按标签去重、保留最新 50 条） */
     fun rememberFieldValue(label: String, value: String) {
         if (value.isBlank()) return
         _fieldHistory.value = _fieldHistory.value.toMutableMap().apply {
