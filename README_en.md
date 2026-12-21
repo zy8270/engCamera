@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.71/engCamera-v0.6.71-373.apk?sha256=70d87ff9ea36b6f5b45dc241a0d8088ffb6a1070d75875584cdce842b017ab48">⬇️ Download v0.6.71 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.72/engCamera-v0.6.72-374.apk?sha256=e55d4556c203c73d0e6eae6984ad89339b33a02113fa74f84535beb993559e1e">⬇️ Download v0.6.72 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -16,11 +16,17 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.71 · 373** · 2026-12-17 · [engCamera-v0.6.71-373.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.71/engCamera-v0.6.71-373.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.72 · 374** · 2026-12-21 · [engCamera-v0.6.72-374.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.72/engCamera-v0.6.72-374.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.71
+## Using v0.6.72
 
-**Same-version fix.** If the QR coordinates differ from your watermark, download the APK again and install it over your current copy. Existing photos retain their original codes.
+**Moving between inspection points?** Tap the watermark, open **Location** and turn on **Continuous** below **Coordinates**. Review the battery warning, tap **Enable**, then **OK & Save**. Each project remembers its own setting, which defaults to off. When using automatic location, the label changes to **Continuous** and a slowly pulsing pin replaces the refresh button. Selected places, typed addresses and custom coordinates stay in place.
+
+**Reusing a note?** Swipe left or right along **Recent** to reach every saved entry, up to 50 per label. Tap **All** to read longer notes. Selecting an entry scrolls back to the top so you can review and edit the full text before saving.
+
+| Continuous location | Last recent note | Selected note in the editor |
+| --- | --- | --- |
+| ![Switch below Coordinates](screenshots/continuous-location.webp) | ![End of the recent notes row](screenshots/note-history.webp) | ![Two lines filled in after selection](screenshots/note-selected.webp) |
 
 **Want to direct your team to a specific entrance?** Turn on **Navigation QR code** and enter the coordinates of that entrance. Tap the watermark, open **Location**, switch on **Coordinates** and select **Custom**. Enter latitude and longitude in WGS-84 decimal degrees. For example, enter `23.1291` for latitude and `113.2644` for longitude. Use **±** for southern or western coordinates. Check the preview and tap **OK & Save**.
 
@@ -204,8 +210,9 @@ minSdk 24 (Android 7.0+), targetSdk 36.
 
 | Situation | Location behavior |
 |---|---|
-| Normal shooting, code off, selected place or custom coordinates | The app requests a high-accuracy fix at startup. After the first fix or 8 seconds, it switches to a single request roughly every 30 seconds. |
-| Navigation code on with automatic location | While the camera or editor is in the foreground, the app requests updates about every 5 seconds using the available GPS, network and fused providers. It retries if updates stop. Actual frequency and accuracy depend on permissions, device and signal. The location indicator may stay on and battery use may increase. |
+| Continuous location enabled for the current project | While the camera is active in the foreground, it requests a high-accuracy fix roughly every 2 seconds. This uses more battery. Actual updates depend on permissions, device and signal. Leaving the camera stops these frequent requests. |
+| Continuous location off and no automatic navigation fix needed | After the first fix or 8 seconds, the app switches to a request roughly every 30 seconds. |
+| Automatic navigation code when continuous shooting updates are inactive | While the camera or editor is in the foreground, the app requests updates about every 5 seconds using the available GPS, network and fused providers. It retries if updates stop. Actual frequency and accuracy depend on permissions, device and signal. The location indicator may stay on and battery use may increase. |
 | Both camera and editor closed, or app in the background | Continuous tracking stops. A recent fix can still be used when you return. |
 
 Automatic navigation codes use the latest valid coordinates. If the signal drops out, the app can reuse a fix for **up to 10 minutes from the original measurement**. Reading it again does not extend its lifetime. If you have moved to another site, refresh the location or select the destination manually.
