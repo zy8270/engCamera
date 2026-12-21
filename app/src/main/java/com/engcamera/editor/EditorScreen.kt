@@ -1786,7 +1786,7 @@ private val LOGO_LAYOUTS = setOf("CLASSIC", "TODAY_CARD", "MARK_CARD", "MARK_CAR
 private val AUTO_FIELD_TYPES = setOf(FieldType.DATETIME, FieldType.LOCATION, FieldType.WEATHER)
 
 @Composable
-private fun EditFieldDialog(
+internal fun EditFieldDialog(
     field: WatermarkField,
     history: List<String>,
     autoWeather: String,
@@ -2006,11 +2006,13 @@ val isTextNote = field.type == FieldType.NOTE || field.type == FieldType.CUSTOM
         },
         text = {
             val stopEditing = dialogStopEditing()
+            val bodyScroll = rememberScrollState()
+            val scope = rememberCoroutineScope()
             // 文本字段保留直接输入。自动时间和天气不主动拉起键盘，方便选时间、刷新和切换格式。
             LaunchedEffect(field.id) {
                 if (!isDateTime && !isWeather) valueFocus.requestFocus()
             }
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            Column(Modifier.fillMaxWidth().verticalScroll(bodyScroll),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val content = @Composable { modifier: Modifier ->
                     OutlinedTextField(
@@ -2131,7 +2133,14 @@ val isTextNote = field.type == FieldType.NOTE || field.type == FieldType.CUSTOM
                     }
                 }
                 if (!isCount && !isDateTime && !isWeather && history.isNotEmpty()) {
-                    FieldHistory(history) { stopEditing(); markUserEdit(it) }
+                    FieldHistory(history) { selected ->
+                        stopEditing()
+                        markUserEdit(selected)
+                        // 重选同一条时内容不会变化，也要滚回输入框给出反馈。
+                        if (bodyScroll.value > 0) {
+                            scope.launch { bodyScroll.animateScrollTo(0, tween(220)) }
+                        }
+                    }
                 }
             }
         },
