@@ -558,8 +558,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
         pickedAddress: com.engcamera.data.AddressParts? = null,
         locationStyle: com.engcamera.data.WatermarkStyle? = null,
         customCoordinates: com.engcamera.data.WatermarkCoordinates? = null,
+        continuousLocation: Boolean? = null,
     ) {
-        repo.update { s ->
+        repo.update(continuousLocation = continuousLocation) { s ->
             s.copy(
                 // 位置和显示设置一次提交。取消对话框时不改工程，确定时不覆盖其他样式。
                 style = locationStyle?.let {

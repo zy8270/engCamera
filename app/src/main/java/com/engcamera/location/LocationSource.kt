@@ -17,8 +17,7 @@ import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.engcamera.data.AddressParts
-import com.engcamera.data.WatermarkState
-import com.engcamera.data.needsNavigationFix
+import com.engcamera.data.ProjectGroups
 import com.engcamera.data.appDataStore
 import com.engcamera.data.assembleAddress
 import com.engcamera.i18n.I18n
@@ -37,8 +36,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,7 +45,7 @@ import java.util.Locale
  * 定位源：优先 FusedLocationProvider，异常时降级系统 LocationManager。
  * 文本输出：未获取定位 -> 经纬度 -> 中文地址 + 经纬度（联网反查，失败降级）。
  */
-class LocationSource(private val context: Context, private val watermark: StateFlow<WatermarkState>) {
+class LocationSource(private val context: Context, private val projects: StateFlow<ProjectGroups>) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -214,8 +211,7 @@ class LocationSource(private val context: Context, private val watermark: StateF
 
         // 只控制地址反查。导航码的有效期由 NavigationFixCache 独立维护。
         const val CACHE_TTL_MS = 60_000L
-        private const val NAV_INTERVAL_MS = 5_000L
-        private const val NAV_RETRY_MS = 30_000L
+        private const val TRACKING_RETRY_MS = 30_000L
         const val CACHE_MOVE_METERS = 50f
         /** 融合定位首帧看门狗窗口：室内/冷启动正常也要几秒，8s 足够区分"慢"与"死" */
         const val WATCHDOG_MS = 8_000L
@@ -263,9 +259,11 @@ class LocationSource(private val context: Context, private val watermark: StateF
         val age = System.currentTimeMillis() - cachedAtMs
         if (age !in 0L..CACHE_TTL_MS) return false
         // 导航点独立实时更新。GPS 与基站跳动时，反查和天气仍按普通定位的频率限流。
-        if (navigationMode && !refreshing && age < IDLE_INTERVAL_MS) return true
+        if (mode.keepTracking && !refreshing && age < IDLE_INTERVAL_MS) return true
         val dist = FloatArray(1)
-        Location.distanceBetween(cachedLat, cachedLon, location.latitude, location.longitude, dist)
+        // 反查距离以最近一次请求地址的位置为准，避免连续小步移动永远达不到阈值。
+        val previous = lastLocation ?: return false
+        Location.distanceBetween(previous.latitude, previous.longitude, location.latitude, location.longitude, dist)
         return dist[0] <= CACHE_MOVE_METERS
     }
 
@@ -305,8 +303,8 @@ class LocationSource(private val context: Context, private val watermark: StateF
     private val sessionOwners = mutableSetOf<String>()
 
     private val navigationCache = NavigationFixCache()
-    private var navigationJob: Job? = null
-    private var navigationMode = false
+    private var projectJob: Job? = null
+    private var mode = LocationMode.AUTOMATIC
     private var activeFine: Boolean? = null
     private var lastRetryMs = 0L
     private var singleCallback: LocationCallback? = null
@@ -340,14 +338,14 @@ class LocationSource(private val context: Context, private val watermark: StateF
             _permissionDenied.value = false
         } else {
             // 用户关掉提示条后不再复亮，等定位真恢复（onLocation）才复位
-            _permissionDenied.value = (everGrantedLocation || navigationMode) && !hintDismissed
+            _permissionDenied.value = (everGrantedLocation || mode.keepTracking) && !hintDismissed
         }
     }
 
     /** 系统定位开关状态：同样只对"曾用过定位"的用户提示，避免打扰不用定位的人 */
     private fun noteServiceEnabled(enabled: Boolean) {
         if (!enabled) navigationCache.clear()
-        _serviceDisabled.value = !enabled && (everGrantedLocation || navigationMode) && !hintDismissed
+        _serviceDisabled.value = !enabled && (everGrantedLocation || mode.keepTracking) && !hintDismissed
     }
 
     /** 系统定位开关（Android 9+ 有 isLocationEnabled；更低版本按 provider 探测） */
@@ -375,35 +373,45 @@ class LocationSource(private val context: Context, private val watermark: StateF
      */
     fun start(owner: String = OWNER_CAMERA) {
         sessionOwners += owner
-        if (navigationJob == null) {
-            navigationMode = watermark.value.needsNavigationFix()
-            // 按前台会话收集，关掉码、切换工程、改为手选地点时立即恢复普通省电策略。
-            navigationJob = scope.launch(Dispatchers.Main.immediate) {
-                watermark.map { it.needsNavigationFix() }.distinctUntilChanged().collect { enabled ->
-                    if (navigationMode != enabled) {
-                        navigationMode = enabled
-                        stopProviders()
-                        startLocked()
-                    }
-                }
+        if (projectJob == null) {
+            mode = projects.value.locationMode(OWNER_CAMERA in sessionOwners)
+            projectJob = scope.launch(Dispatchers.Main.immediate) {
+                projects.collect { updateMode() }
             }
+        } else {
+            // 可能由单独编辑器切回拍摄，工程本身并没有变化。
+            updateMode()
         }
         startLocked()
     }
 
-    /**
-     * 释放某个持有者（v0.6.33）：还有其他持有者时不真的停，避免切页期间
-     * "新页先组合、旧页后 dispose" 把正在用的定位会话拆掉。
-     */
     fun stop(owner: String = OWNER_CAMERA) {
-        sessionOwners -= owner
-        if (sessionOwners.isNotEmpty()) return
-        navigationJob?.cancel()
-        navigationJob = null
-        navigationMode = false
+        if (!sessionOwners.remove(owner)) return
+        if (sessionOwners.isNotEmpty()) {
+            updateMode()
+            return
+        }
+        projectJob?.cancel()
+        projectJob = null
+        mode = LocationMode.AUTOMATIC
         healthJob?.cancel()
         healthJob = null
         stopProviders()
+    }
+
+    /** 工程切换和相机挂起都可能改变定位频率。一般水印编辑无需重新注册。 */
+    private fun updateMode() {
+        val next = projects.value.locationMode(OWNER_CAMERA in sessionOwners)
+        if (mode == next) return
+        mode = next
+        if (!mode.keepTracking && activeFine != null) {
+            // 关闭后直接撤销常驻请求，不再多跑一轮启动抢首点。
+            if (refreshing) finishRefresh()
+            enterIdleMode()
+        } else {
+            stopProviders()
+            startLocked()
+        }
     }
 
     /** 真正建立定位会话（幂等：已在跑就直接返回） */
@@ -427,14 +435,14 @@ class LocationSource(private val context: Context, private val watermark: StateF
         }
         if (activeFine != null) stopProviders()
         activeFine = fine
-        if (navigationMode) {
+        if (mode.keepTracking) {
             lastRetryMs = SystemClock.elapsedRealtime()
             readLastKnown()
         }
         gotFreshFix = false
         acquiring = true
-        // 自动导航不等融合定位失败再开 GPS。室内、无 GMS 和静止时都要继续收点。
-        if (navigationMode) startFallback()
+        // 持续定位和自动导航都直接开启 GPS。室内、无 GMS 和静止时都要继续收点。
+        if (mode.keepTracking) startFallback()
         startFused()
         startNetworkFallback()
         startWatchdog()
@@ -443,9 +451,8 @@ class LocationSource(private val context: Context, private val watermark: StateF
     private fun startFused() {
         try {
             val client = LocationServices.getFusedLocationProviderClient(context)
-            val interval = if (navigationMode) NAV_INTERVAL_MS else ACQUIRE_INTERVAL_MS
-            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, interval)
-                .setMinUpdateIntervalMillis(if (navigationMode) ACQUIRE_INTERVAL_MS else 1_000L)
+            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, mode.intervalMs)
+                .setMinUpdateIntervalMillis(if (mode == LocationMode.NAVIGATION) ACQUIRE_INTERVAL_MS else 1_000L)
                 .build()
             val callback = object : LocationCallback() {
                 override fun onLocationResult(result: LocationResult) {
@@ -463,7 +470,7 @@ class LocationSource(private val context: Context, private val watermark: StateF
                         dropFused(callback)
                         // 错误码带出来（v0.6.35）：RESOLUTION_REQUIRED=定位开关未开，
                         // 其余多为 GMS 缺失/被 ROM 压制
-                        if (!navigationMode || !gotFreshFix) {
+                        if (!mode.keepTracking || !gotFreshFix) {
                             _locationError.value = I18n.t("融合定位注册失败（{msg}）")
                                 .replace("{msg}", locationFailureReason(t))
                         }
@@ -476,7 +483,7 @@ class LocationSource(private val context: Context, private val watermark: StateF
                     // 但**不能**置 gotFreshFix——否则看门狗被它骗过去，室内（GPS 无星、
                     // 融合定位只注册了 gps provider）永远不降级网络通道（用户实测 2026-11-16）
                     if (fusedCallback === callback && loc != null) {
-                        if (navigationMode) rememberFix(loc) else onLocation(loc)
+                        if (mode.keepTracking) rememberFix(loc) else onLocation(loc)
                     }
                 }
                 .addOnFailureListener {
@@ -484,7 +491,7 @@ class LocationSource(private val context: Context, private val watermark: StateF
                 }
         } catch (t: Throwable) {
             fusedCallback?.let { dropFused(it) }
-            if (!navigationMode || !gotFreshFix) {
+            if (!mode.keepTracking || !gotFreshFix) {
                 _locationError.value = I18n.t("融合定位不可用（{msg}）")
                     .replace("{msg}", locationFailureReason(t))
             }
@@ -529,9 +536,9 @@ class LocationSource(private val context: Context, private val watermark: StateF
                     startLocked()
                     continue
                 }
-                if (!navigationMode) continue
+                if (!mode.keepTracking) continue
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastRetryMs < NAV_RETRY_MS) continue
+                if (now - lastRetryMs < TRACKING_RETRY_MS) continue
                 lastRetryMs = now
                 // ROM 拒绝注册、服务刚恢复或长时间没有新点时补取。重用系统监听器，
                 // 不先拆 GPS，避免室内或冷启动时每轮都打断卫星收敛。
@@ -565,8 +572,8 @@ class LocationSource(private val context: Context, private val watermark: StateF
             if (_locationError.value.isBlank()) {
                 _locationError.value = I18n.t("8 秒内未拿到定位（TIMEOUT_8S）")
             }
-            // 导航码开启时仅提示超时，保留持续取点通道。
-            if (!navigationMode) enterIdleMode()
+            // 持续定位和自动导航只提示超时，保持监听。
+            if (!mode.keepTracking) enterIdleMode()
         }
     }
 
@@ -581,7 +588,7 @@ class LocationSource(private val context: Context, private val watermark: StateF
      * 拿到点（或看门狗超时）才走到这里。
      */
     private fun enterIdleMode() {
-        if (navigationMode || activeFine == null) return
+        if (mode.keepTracking || activeFine == null) return
         // 幂等（v0.6.35）：首点可能由融合定位与系统 provider 同时送来，
         // 重复进入会把刚建好的 idleJob 反复拆建
         if (!acquiring && idleJob?.isActive == true) return
@@ -608,7 +615,7 @@ class LocationSource(private val context: Context, private val watermark: StateF
      * 不会留下常驻注册（定位标志自动熄灭）。
      */
     private fun singleShot(priority: Int) {
-        if (activeFine == null || navigationMode) return
+        if (activeFine == null || mode.keepTracking) return
         singleCallback?.let { dropFused(it) }
         singleCallback = null
         try {
@@ -640,7 +647,7 @@ class LocationSource(private val context: Context, private val watermark: StateF
     fun requestFreshFix() {
         if (sessionOwners.isEmpty() || !hasLocationPermission() || !isLocationServiceEnabled()) return
         // 持续定位或启动抢首点时已在高精度取点，不创建重叠请求。
-        if (navigationMode || acquiring) return
+        if (mode.keepTracking || acquiring) return
         singleShot(Priority.PRIORITY_HIGH_ACCURACY)
     }
 
@@ -703,7 +710,7 @@ class LocationSource(private val context: Context, private val watermark: StateF
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
             if (!lm.isProviderEnabled(provider)) {
                 lmProviders -= provider
-                if (!navigationMode) _locationError.value = I18n.t("provider {p} 未启用（PROVIDER_OFF）")
+                if (!mode.keepTracking) _locationError.value = I18n.t("provider {p} 未启用（PROVIDER_OFF）")
                     .replace("{p}", provider)
                 return
             }
@@ -713,8 +720,8 @@ class LocationSource(private val context: Context, private val watermark: StateF
                 }
             }.also { lmListener = it }
             lm.requestLocationUpdates(
-                provider, if (navigationMode) NAV_INTERVAL_MS else ACQUIRE_INTERVAL_MS,
-                if (navigationMode) 0f else 1f, listener, Looper.getMainLooper(),
+                provider, mode.intervalMs,
+                if (mode.keepTracking) 0f else 1f, listener, Looper.getMainLooper(),
             )
             lmProviders += provider
         } catch (_: SecurityException) {
@@ -752,6 +759,8 @@ class LocationSource(private val context: Context, private val watermark: StateF
         // 12 秒总预算：无论融合定位成功/失败/返回 null，到点还没点就退回刷新前文本，
         // 避免永久卡在"定位中…"（v0.6.14）
         scheduleRefreshTimeout()
+        // 恢复跟随地点、授权回调等仍可触发刷新。直接等下一次持续定位，避免再注册一套 GPS。
+        if (mode == LocationMode.CONTINUOUS) return
         // 刷新期间临时挂持续 provider 流（v0.6.38，Issue #6）：红米 K80/澎湃OS 对
         // getCurrentLocation 强电池优化，可能既不成功也不失败地挂起，requestSingleUpdate
         // 也不被遵守——必须有一条"上一版那样"的持续 2s 轮询流兜底，拿到点即拆
@@ -945,7 +954,7 @@ class LocationSource(private val context: Context, private val watermark: StateF
 
     /** JPEG 回调可能晚于 ON_PAUSE。只用有效快照，不因此重新打开定位。 */
     internal fun captureNavigationFix(): Pair<Double, Double>? {
-        if (navigationMode && activeFine != null && navigationCache.needsRefresh(SystemClock.elapsedRealtimeNanos()) &&
+        if (mode.keepTracking && activeFine != null && navigationCache.needsRefresh(SystemClock.elapsedRealtimeNanos()) &&
             hasLocationPermission() && isLocationServiceEnabled()
         ) readLastKnown()
         return cachedNavigationFix()
@@ -962,7 +971,7 @@ class LocationSource(private val context: Context, private val watermark: StateF
     private fun onProviderFix(location: Location) {
         if (!onLocation(location)) return
         gotFreshFix = true
-        if (!navigationMode) enterIdleMode()
+        if (!mode.keepTracking) enterIdleMode()
     }
 
     private fun onLocation(location: Location): Boolean {
@@ -975,6 +984,8 @@ class LocationSource(private val context: Context, private val watermark: StateF
             ) return false
         }
         _locationError.value = ""
+        // 位置搜索和坐标每次都跟随有效测量，地址反查与天气仍限流。
+        _coordinates.value = location.latitude to location.longitude
         if (cacheValid(location)) {
             // 缓存有效：文本保持稳定不闪动。但手动刷新必须收掉转圈，
             // 否则用户点了刷新、结果落在缓存范围内，转圈会一直转（v0.6.25）
@@ -990,7 +1001,6 @@ class LocationSource(private val context: Context, private val watermark: StateF
             }
             return true
         }
-        _coordinates.value = location.latitude to location.longitude
         lastLocation = location
         cachedAtMs = System.currentTimeMillis()
         hintDismissed = false // 定位真恢复了：复位，下次再出问题还会提示一次

@@ -25,6 +25,7 @@ import com.engcamera.data.hasVisibleFields
 import com.engcamera.data.FrameRatio
 import com.engcamera.data.ThemeMode
 import com.engcamera.data.WatermarkState
+import com.engcamera.location.LocationSource
 import com.engcamera.scan.BarcodeAnalyzer
 import com.engcamera.plugin.QrPluginManager
 import com.engcamera.plugin.QrStatus
@@ -273,9 +274,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
      */
     var cameraPaused = false
         private set
+    private var sensorsStarted = false
 
     fun pauseCameraForAnnotation() {
         cameraPaused = true
+        locationSource.stop(LocationSource.OWNER_CAMERA)
         // 记住挂起前的倍率（v0.6.50）：unbind→rebind 是新相机会话，倍率必然回 1.0×。
         // 确认标注/添加水印/拼图预览只是"临时不用相机"，回来必须还是原来那一档。
         zoomBeforePause = _ui.value.zoomRatio
@@ -286,6 +289,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
      *  setFlashMode 会按 flashIndex 重新点亮常亮闪光灯 */
     fun resumeCameraForShooting() {
         cameraPaused = false
+        if (sensorsStarted) locationSource.start(LocationSource.OWNER_CAMERA)
         // 恢复挂起前的倍率（v0.6.50）：走与"进页恢复"同一条 pending 通道，
         // 等 zoomState 真回流后再下发（此时范围还是初始 1×，直接设会被夹掉）
         zoomBeforePause?.let {
@@ -1257,9 +1261,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     }
 
     fun startSensors() {
+        sensorsStarted = true
         gravitySensor.start()
-        // 会话化（v0.6.33）：编辑器也要定位，切页期间谁都不许把对方拆掉
-        locationSource.start(com.engcamera.location.LocationSource.OWNER_CAMERA)
+        // 确认、相册标注、拼图预览和相机挂起期间从后台返回，不能重开持续定位。
+        val screen = ui.value
+        if (!cameraPaused && !screen.confirming && !screen.annotating && !screen.collagePreviewOpen) {
+            locationSource.start(LocationSource.OWNER_CAMERA)
+        }
     }
 
     fun stopEverything() {
@@ -1277,8 +1285,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         // 主动 unbind 会导致恢复时需要整体重绑（白屏诱因之一）
         if (_ui.value.recording) stopRecording()
         stopScreenSaverWatch()
+        sensorsStarted = false
         gravitySensor.stop()
-        locationSource.stop(com.engcamera.location.LocationSource.OWNER_CAMERA)
+        locationSource.stop(LocationSource.OWNER_CAMERA)
     }
 
     /** 拖动落盘防抖：拖动期间只改内存，停手 400ms 后写一次盘 */

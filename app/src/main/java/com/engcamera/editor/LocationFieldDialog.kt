@@ -1,5 +1,10 @@
 package com.engcamera.editor
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -17,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -39,19 +45,24 @@ internal fun LocationFieldDialog(
     initialStyle: WatermarkStyle,
     dynamic: DynamicValues,
     frozen: Boolean,
+    initialContinuousLocation: Boolean,
+    preciseLocationGranted: Boolean,
     busy: Boolean,
     hint: String?,
     hintAction: String?,
     error: String,
     onHint: () -> Unit,
+    onRequestPrecision: () -> Unit,
     onRefresh: () -> Unit,
     onDismiss: () -> Unit,
-    onApply: (WatermarkField, WatermarkStyle, Boolean, Boolean) -> Unit,
+    onApply: (field: WatermarkField, style: WatermarkStyle, reset: Boolean, save: Boolean, continuous: Boolean?) -> Unit,
 ) {
     // 地址来源与手填坐标分开：展开完整地点、恢复跟随时始终能读到原始值。
     var draft by remember(field.id) { mutableStateOf(field.copy(customCoordinates = null)) }
     var input by remember(field.id) { mutableStateOf(field.customCoordinates?.let(CoordinateInput::from)) }
     var style by remember(field.id) { mutableStateOf(initialStyle) }
+    var continuous by remember(field.id) { mutableStateOf(initialContinuousLocation && !frozen) }
+    var confirmContinuous by remember { mutableStateOf(false) }
     var typed by remember(field.id) { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf(false) }
@@ -62,6 +73,7 @@ internal fun LocationFieldDialog(
         picked != null -> "已选地点"
         manual -> "手动输入"
         frozen -> "拍摄位置"
+        continuous -> "持续定位"
         else -> "自动定位"
     })
     val loc = draft.locationLines(dynamic, style)
@@ -76,7 +88,7 @@ internal fun LocationFieldDialog(
         // 隐藏坐标行会保留已填好的数值，未完成的输入不会写入工程。
         val custom = input?.let { it.point ?: field.customCoordinates }
         val result = draft.copy(value = if (picked == null) draft.value else loc.address, customCoordinates = custom)
-        onApply(result, style, false, save)
+        onApply(result, style, false, save, continuous.takeUnless { frozen })
     }
 
     EditorDialog(
@@ -102,7 +114,9 @@ internal fun LocationFieldDialog(
                 IconButton(onClick = { stopEditing(); search = true }) {
                     Icon(Icons.Default.Search, I18n.t("搜索位置"), tint = palette.primary)
                 }
-                if (!frozen || !auto) {
+                if (auto && continuous && !frozen) {
+                    PulsingLocationPin()
+                } else if (!frozen || !auto) {
                     IconButton(
                         enabled = frozen || !busy,
                         onClick = {
@@ -118,6 +132,7 @@ internal fun LocationFieldDialog(
                             I18n.t(when {
                                 frozen -> "恢复拍摄位置"
                                 auto -> "刷新定位"
+                                continuous -> "恢复持续定位"
                                 else -> "恢复自动定位"
                             }), tint = palette.primary)
                     }
@@ -154,7 +169,8 @@ internal fun LocationFieldDialog(
                         label = { Text(I18n.t("地址")) },
                         placeholder = {
                             Text(I18n.t(when {
-                                typed != null -> if (frozen) "拍摄位置" else "留空自动定位"
+                                typed != null && frozen -> "拍摄位置"
+                                typed != null -> if (continuous) "留空持续定位" else "留空自动定位"
                                 unavailable -> if (busy) "定位中…" else "未获取定位"
                                 else -> "当前层级无地址"
                             }), style = MaterialTheme.typography.bodySmall)
@@ -163,9 +179,35 @@ internal fun LocationFieldDialog(
                         textStyle = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                if (auto && !frozen && !busy) {
-                    if (hint != null) LocationHintInline(hint, hintAction, onHint)
-                    else if (error.isNotBlank()) ErrorLine(I18n.t("上次失败：{e}").replace("{e}", error))
+                if (!frozen) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceContainerLow)
+                            .toggleable(continuous, role = Role.Switch) { enabled ->
+                                stopEditing()
+                                if (enabled) confirmContinuous = true else continuous = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                            Text(I18n.t("持续定位"), style = MaterialTheme.typography.titleSmall)
+                            Text(I18n.t("拍摄时高精度刷新，按工程保存"),
+                                style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant)
+                        }
+                        Switch(checked = continuous, onCheckedChange = null)
+                    }
+                    if (continuous && !preciseLocationGranted) {
+                        LocationHintInline(I18n.t("高精度定位需要允许使用精确位置"), I18n.t("去授权"), onRequestPrecision)
+                    } else if (auto && !busy) {
+                        when {
+                            hint != null && hintAction != null -> LocationHintInline(hint, hintAction, onHint)
+                            hint != null -> LocationHintInline(
+                                if (continuous) I18n.t("暂时无法获取定位，请稍候") else hint, null, onHint,
+                            )
+                            error.isNotBlank() -> ErrorLine(I18n.t("上次失败：{e}").replace("{e}", error))
+                        }
+                    }
                 }
                 if (!manual) {
                     AddressOptionsSection(
@@ -189,9 +231,25 @@ internal fun LocationFieldDialog(
         },
         confirmButton = {
             FieldActions(onDismiss, onPrimary = { apply(true) }, onApply = { apply(false) }, enabled = canSubmit,
-                onReset = { onApply(draft.copy(value = "", pickedAddress = null), initialStyle, true, false) })
+                onReset = { onApply(draft.copy(value = "", pickedAddress = null), initialStyle, true, false,
+                    if (frozen) null else false) })
         },
     )
+    if (confirmContinuous) {
+        AlertDialog(
+            onDismissRequest = { confirmContinuous = false },
+            title = { Text(I18n.t("开启持续定位？")) },
+            text = { Text(I18n.t("拍摄时会持续使用高精度定位，增加耗电。此设置仅对当前工程生效。")) },
+            confirmButton = {
+                TextButton(onClick = { confirmContinuous = false; continuous = true }) {
+                    Text(I18n.t("开启"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmContinuous = false }) { Text(I18n.t("取消")) }
+            },
+        )
+    }
     if (search) {
         LocationSearchDialog(
             onDismiss = { search = false },
@@ -203,6 +261,20 @@ internal fun LocationFieldDialog(
                 search = false
             },
         )
+    }
+}
+
+@Composable
+private fun PulsingLocationPin() {
+    val transition = rememberInfiniteTransition(label = "continuousLocation")
+    val opacity = transition.animateFloat(
+        initialValue = 1f, targetValue = 0.3f,
+        animationSpec = infiniteRepeatable(tween(1_200), RepeatMode.Reverse),
+        label = "pinOpacity",
+    )
+    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        Icon(Icons.Default.LocationOn, I18n.t("持续定位已开启"),
+            Modifier.graphicsLayer { alpha = opacity.value }, tint = MaterialTheme.colorScheme.primary)
     }
 }
 

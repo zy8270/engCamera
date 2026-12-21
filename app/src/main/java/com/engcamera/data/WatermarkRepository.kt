@@ -700,10 +700,14 @@ class WatermarkRepository(private val context: Context) {
      * 所有修改走这里：同步更新内存，按需落盘。isTitle 唯一性与字段 id 唯一性在这里统一保证。
      * persist=false 用于高频更新（如拖动水印每帧），调用方需自行 debounce 后 persistState()。
      */
-    fun update(persist: Boolean = true, transform: (WatermarkState) -> WatermarkState) {
+    fun update(
+        persist: Boolean = true,
+        continuousLocation: Boolean? = null,
+        transform: (WatermarkState) -> WatermarkState,
+    ) {
         val next = enforceTitleUniqueness(enforceUniqueFieldIds(transform(_state.value)))
         _state.value = next
-        syncCurrentProject(next)
+        syncCurrentProject(next, continuousLocation)
         if (persist) {
             scope.launch { persistStateToDisk() }
         }
@@ -718,12 +722,8 @@ class WatermarkRepository(private val context: Context) {
     }
 
     /** 当前工程的 state 槽位与 state 流保持一致（切换/编辑后都调用） */
-    private fun syncCurrentProject(state: WatermarkState) {
-        _projects.update { g ->
-            g.copy(
-                projects = g.projects.map { if (it.id == g.current) it.copy(state = state) else it },
-            )
-        }
+    private fun syncCurrentProject(state: WatermarkState, continuousLocation: Boolean? = null) {
+        _projects.update { it.withCurrentState(state, continuousLocation) }
     }
 
     // ---------- 工程组 ----------
@@ -1257,14 +1257,14 @@ class WatermarkRepository(private val context: Context) {
         val currentId = _projects.value.current
         // 勾选项里有当前工程：走 update()（同步内存 state + 工程槽位 + 持久化）
         if (currentId in ids) {
-            update { defaults(it) }
+            update(continuousLocation = false) { defaults(it) }
         }
         // 其余勾选工程：直接重置 _projects 里的槽位
         val remaining = ids - currentId
         if (remaining.isNotEmpty()) {
             _projects.value = _projects.value.copy(
                 projects = _projects.value.projects.map {
-                    if (it.id in remaining) it.copy(state = defaults(it.state)) else it
+                    if (it.id in remaining) it.copy(state = defaults(it.state), continuousLocation = false) else it
                 },
             )
         }
@@ -1456,7 +1456,7 @@ class WatermarkRepository(private val context: Context) {
 class AppContainer(context: Context) {
     internal val galleryIndex by lazy { com.engcamera.gallery.GalleryIndex(context.applicationContext) }
     val repository = WatermarkRepository(context)
-    val locationSource = com.engcamera.location.LocationSource(context, repository.state)
+    val locationSource = com.engcamera.location.LocationSource(context, repository.projects)
 
     /** 音量键→快门：由相机页组合期间注册、离开时清空（编辑器/相册页不触发） */
     var volumeKeyHandler: (() -> Boolean)? = null

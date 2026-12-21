@@ -482,6 +482,8 @@ data class ProjectGroupEntry(
     val id: String,
     val name: String,
     val state: WatermarkState,
+    /** 只属于本工程，不随水印模板导入、导出或复制到新工程。 */
+    val continuousLocation: Boolean = false,
 )
 
 /** 工程组存储：列表 + 当前选中的工程 id */
@@ -491,7 +493,17 @@ data class ProjectGroups(
     val projects: List<ProjectGroupEntry> = listOf(
         ProjectGroupEntry("default", "默认工程", WatermarkState()),
     ),
-)
+) {
+    val currentEntry: ProjectGroupEntry? get() = projects.firstOrNull { it.id == current }
+
+    internal fun withCurrentState(state: WatermarkState, continuousLocation: Boolean? = null) =
+        copy(projects = projects.map {
+            if (it.id == current) it.copy(
+                state = state,
+                continuousLocation = continuousLocation ?: it.continuousLocation,
+            ) else it
+        })
+}
 
 
 /**

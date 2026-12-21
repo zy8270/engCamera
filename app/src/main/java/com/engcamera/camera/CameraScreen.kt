@@ -140,7 +140,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardType
@@ -200,6 +200,7 @@ fun CameraScreen(
 ) {
     val vm: CameraViewModel = viewModel()
     val context = LocalContext.current
+    val navLifecycle = LocalLifecycleOwner.current
     val effective by vm.effectiveWatermark.collectAsState()
     // 原始水印状态（v226）：添加水印模式锁定纵向专用——不受量化重力角替换
     val rawWatermark by vm.watermark.collectAsState()
@@ -264,7 +265,7 @@ fun CameraScreen(
         val ok = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (ok) {
-            vm.startSensors()
+            if (cameraGranted && navLifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) vm.startSensors()
         } else {
             openAppSettings()
         }
@@ -276,7 +277,7 @@ fun CameraScreen(
         cameraGranted = grants[Manifest.permission.CAMERA] == true
         if (cameraGranted) {
             vm.rebind?.invoke()
-            vm.startSensors()
+            if (navLifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) vm.startSensors()
             vm.refreshLatest()
         }
     }
@@ -616,7 +617,6 @@ fun CameraScreen(
                     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                 }
             }
-            val navLifecycle = LocalLifecycleOwner.current
 
             // 前后摄镜像开关（v0.6.52，用户需求 2026-12-03；v0.6.53 按用户直觉纠正语义）。
             //

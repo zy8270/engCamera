@@ -147,6 +147,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.engcamera.data.AddressParts
 import com.engcamera.data.DynamicValues
@@ -224,6 +226,7 @@ fun EditorScreen(
     val weatherError by vm.weatherError.collectAsState()
     val fieldHistory by vm.fieldHistory.collectAsState()
     val groups by vm.projects.collectAsState()
+    val continuousLocation = photoValues == null && groups.currentEntry?.continuousLocation == true
     // 定位异常（与相机页同一份状态：用户在相机页点过提示条的 X，这里也不再提示）
     val locDenied by vm.locationPermissionDenied.collectAsState()
     val locDisabled by vm.locationServiceDisabled.collectAsState()
@@ -242,13 +245,23 @@ fun EditorScreen(
         runCatching { context.startActivity(intent) }
     }
 
+    fun hasPreciseLocation() = androidx.core.content.ContextCompat.checkSelfPermission(
+        context, Manifest.permission.ACCESS_FINE_LOCATION,
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    var preciseLocationGranted by remember { mutableStateOf(hasPreciseLocation()) }
+    var requestingPrecision by remember { mutableStateOf(false) }
+
     // 位置字段编辑里的"去授权"：先重新申请（首次拒绝后系统不再弹窗），仍拒绝就跳应用设置
     val locationPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
         val ok = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (ok) vm.refreshLocation() else openAppSettings()
+        preciseLocationGranted = hasPreciseLocation()
+        // 仅授予大致位置时，系统可能直接返回已有授权而不再弹出精确位置选项。
+        if (!ok || (requestingPrecision && !preciseLocationGranted)) openAppSettings()
+        else vm.refreshLocation()
+        requestingPrecision = false
     }
 
     // 位置字段编辑对话框里的定位提示：与相机页提示条同一套判断，能定位就不显示
@@ -266,44 +279,30 @@ fun EditorScreen(
         locDisabled -> I18n.t("去开启")
         else -> null
     }
+    fun requestLocationPermission(precise: Boolean) {
+        requestingPrecision = precise
+        locationPermLauncher.launch(arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        ))
+    }
     val onLocationHintAction: () -> Unit = {
         when {
-            locDenied -> locationPermLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                ),
-            )
+            locDenied -> requestLocationPermission(precise = false)
             locDisabled -> openLocationSettings()
         }
     }
 
-    // 编辑器内的定位会话（v0.6.33，用户反馈 2026-11-16）：相机页 onDispose 会把定位解绑，
-    // 而 NavHost 切页是"新页先组合、旧页后 dispose"——不在这里持有一份，编辑器里就没有
-    // 任何持续定位注册，点刷新只能拿到一次性结果（系统定位图标闪一下就灭），
-    // 「自动定位：…」与水印预览也不会自己更新。
-    //
-    // v0.6.35 补：编辑器同样要按生命周期释放。此前只有 onDispose（离开页面）才解绑，
-    // 用户按 Home 退到后台时注册仍在——加上相机页的持有者，通知栏定位标志会一直亮。
-    // 这里挂 ON_PAUSE/ON_RESUME，退后台立刻让出定位（编辑器后台没有实时预览的需求）。
-    val editorLifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current
-    DisposableEffect(editorLifecycle) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            when (event) {
-                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> vm.startLocationSession()
-                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> vm.stopLocationSession()
-                else -> Unit
-            }
-        }
-        editorLifecycle.lifecycle.addObserver(observer)
-        vm.startLocationSession()
-        onDispose {
-            editorLifecycle.lifecycle.removeObserver(observer)
-            vm.stopLocationSession()
+    // 实时编辑器单独持有定位。拍后确认和相册编辑只用照片的位置。
+    if (photoValues == null) {
+        LifecycleResumeEffect(vm) {
+            preciseLocationGranted = hasPreciseLocation()
+            vm.startLocationSession()
+            onPauseOrDispose { vm.stopLocationSession() }
         }
     }
 
-    var editingField by remember { mutableStateOf<WatermarkField?>(null) }
+    var editingField by remember(groups.current) { mutableStateOf<WatermarkField?>(null) }
     // 图片字段的编辑对话框（v0.6.63）：走独立的图片形态，不复用文字对话框
     var editingImageField by remember { mutableStateOf<WatermarkField?>(null) }
     // 普通字段「添加图片」→ 就地转成图片字段（v0.6.63，用户需求 2026-12-09）：
@@ -337,7 +336,7 @@ fun EditorScreen(
     // v0.6.58：**内嵌模式不提供**——相机页的取景器正在用它自己那份相机绑定，编辑器再绑
     // 一个会互抢（相机设备只允许单绑定方）。内嵌时面板背后就是活的取景器，不需要它。
     var eyeOpen by remember { mutableStateOf(false) }
-    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val hasCameraPermission = remember {
         androidx.core.content.ContextCompat.checkSelfPermission(
             context, android.Manifest.permission.CAMERA,
@@ -774,6 +773,7 @@ fun EditorScreen(
                         FieldRow(
                             photoFooter = state.photoFooter,
                             field = field,
+                            continuousLocation = continuousLocation,
                             style = state.style,
                             hasNavPoint = hasNavPoint,
                             elevated = isDragging,
@@ -944,13 +944,15 @@ fun EditorScreen(
             LocationFieldDialog(
                 field = field, initialStyle = state.style, dynamic = dynamic,
                 frozen = photoValues != null, busy = refreshingLocation,
+                initialContinuousLocation = continuousLocation, preciseLocationGranted = preciseLocationGranted,
+                onRequestPrecision = { requestLocationPermission(precise = true) },
                 hint = locationHintText, hintAction = locationHintAction, error = locationError,
                 onHint = onLocationHintAction, onRefresh = vm::refreshLocation,
                 onDismiss = { editingField = null },
-                onApply = { edited, options, reset, save ->
+                onApply = { edited, options, reset, save, continuous ->
                     vm.updateField(edited.id, edited.label, edited.value, edited.isTitle,
                         enable = !reset, pickedAddress = edited.pickedAddress, locationStyle = options,
-                        customCoordinates = edited.customCoordinates)
+                        customCoordinates = edited.customCoordinates, continuousLocation = continuous)
                     editingField = null
                     if (save) exitEditor()
                 },
@@ -1486,6 +1488,7 @@ private fun FieldRow(
     field: WatermarkField,
     style: WatermarkStyle,
     hasNavPoint: Boolean,
+    continuousLocation: Boolean = false,
     photoFooter: Boolean,
     elevated: Boolean,
     onToggle: (Boolean) -> Unit,
@@ -1516,7 +1519,7 @@ private fun FieldRow(
             FieldType.DATETIME -> I18n.t("拍照时自动填写时间")
             FieldType.LOCATION -> if (field.pickedAddress != null) {
                 I18n.t("已选地点，当前地址层级已隐藏")
-            } else I18n.t("自动定位（可点此处手动编辑）")
+            } else I18n.t(if (continuousLocation) "持续定位（可点此处手动编辑）" else "自动定位（可点此处手动编辑）")
             FieldType.COUNT -> I18n.t("每次拍照自动 +1")
             FieldType.WEATHER -> I18n.t("自动获取天气（可手动填写）")
             FieldType.VERIFY -> I18n.t("默认：已验证照片真实性")
