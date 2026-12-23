@@ -671,6 +671,8 @@ private val EN_DICT: Map<String, String> = mapOf(
     "今日·打卡" to "Today Clock-in",
     "今日·打卡1" to "Today Clock-in 1",
     "今日·打卡2" to "Today Clock-in 2",
+    "今日-打卡3" to "Today Clock-in 3",
+    "冒号颜色" to "Colon color",
     "线条颜色" to "Line color",
     "备注字号" to "Note font size",
     "备注行间距" to "Note spacing",

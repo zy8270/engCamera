@@ -18,8 +18,8 @@ android {
         applicationId = "com.engcamera"
         minSdk = 24
         targetSdk = 36
-        versionCode = 374
-        versionName = "0.6.72"
+        versionCode = 377
+        versionName = "0.6.73"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

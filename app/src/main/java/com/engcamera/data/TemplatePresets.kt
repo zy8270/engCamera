@@ -270,6 +270,24 @@ object TemplatePresets {
             ),
         ),
         WatermarkTemplate(
+            id = "today_clock3",
+            name = "今日-打卡3",
+            style = style("TODAY_CLOCK3") {
+                copy(accentColor = 0xFFFFCC00, bodyTextColor = 0xFFFFFFFF, addressDotSep = true)
+            },
+            fields = listOf(
+                TemplateFieldDef(FieldType.DATETIME, "时间"),
+                TemplateFieldDef(FieldType.LOCATION, "地点"),
+            ),
+            anchorX = 0.5f,
+            anchorY = 1f,
+            options = listOf(
+                TemplateOptionDef("accentColor", "冒号颜色", "color"),
+                TemplateOptionDef("bodyTextColor", "文字颜色", "color"),
+                TemplateOptionDef("wrapWidthRatio", "水印宽度", "slider", 0.5f, 1f),
+            ),
+        ),
+        WatermarkTemplate(
             id = "mark_card",
             name = "马克·工程",
             style = style("MARK_CARD") {

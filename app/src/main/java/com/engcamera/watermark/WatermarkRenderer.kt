@@ -137,6 +137,7 @@ object WatermarkRenderer {
             "TODAY_CLOCK" -> renderTodayClock(s, canvasWidth, dynamic)
             "TODAY_CLOCK1" -> renderTodayClock1(s, canvasWidth, dynamic)
             "TODAY_CLOCK2" -> renderTodayClock2(s, canvasWidth, dynamic)
+            "TODAY_CLOCK3" -> renderTodayClock3(s, canvasWidth, dynamic)
             "MARK_CARD" -> renderMarkCard(s, canvasWidth, dynamic, lightBody = false)
             "MARK_CARD_LIGHT" -> renderMarkCard(s, canvasWidth, dynamic, lightBody = true)
             "MARK_CLOCK" -> renderMarkClock(s, canvasWidth, dynamic)
@@ -1598,6 +1599,75 @@ object WatermarkRenderer {
         }
 
         return Block(bitmap)
+    }
+
+    /** 今日-打卡3。以参考照片宽 1260px 为基准，时分分列在画面中轴两边。 */
+    private fun renderTodayClock3(state: WatermarkState, canvasWidth: Int, dynamic: DynamicValues): Block {
+        val style = state.style
+        val w = canvasWidth.coerceAtLeast(1).toFloat()
+        val unit = w / 1260f
+        val cap = (w * style.wrapWidthRatio.coerceIn(.5f, .94f)).roundToInt().coerceAtLeast(1)
+        val fields = state.fields.filter { it.enabled }
+        val time = fields.firstOrNull { it.type == FieldType.DATETIME }
+        val parts = time?.let { parseTimeParts(it.value.ifBlank { dynamic.time }) }
+        fun paint(size: Float, face: Typeface) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = size * unit
+            typeface = face
+            color = style.bodyTextColor.toInt()
+            textShadow(w)
+        }
+
+        val rows = mutableListOf<StaticLayout>()
+        fun row(field: WatermarkField, text: String, size: Float, coordinate: Boolean = false) {
+            if (text.isBlank()) return
+            val base = paint(size, TemplateFonts.body).apply { textScaleX = .94f }
+            val p = FieldHighlight.paint(base, field, style, w, text)
+            rows += newLayout(text, if (coordinate) fitCoordinate(text, p, cap) else p,
+                cap, Layout.Alignment.ALIGN_CENTER, lineSpacingExtra = 5f * unit)
+        }
+        if (time != null) {
+            if (parts == null) {
+                row(time, time.value.ifBlank { dynamic.time }, 45f)
+            } else {
+                val date = if (I18n.isZh()) {
+                    parts.dateDash.replaceFirst("-", "年").replace("-", "月") + "日"
+                } else parts.dateDash
+                row(time, "$date ${I18n.t(parts.weekday)}", 45f)
+            }
+        }
+        for (field in fields) {
+            if (field.type == FieldType.DATETIME) continue
+            for (line in field.bodyLines(dynamic, style)) {
+                row(field, line.value, 40f, line.coordinate)
+            }
+        }
+        if (parts == null && rows.isEmpty()) return Block(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888))
+
+        val clockHeight = if (parts == null) 0f else 134f * unit
+        val gap = 12f * unit
+        val pad = (12f * unit).roundToInt()
+        val rowWidth = rows.maxOfOrNull { layout ->
+            (0 until layout.lineCount).maxOf { layout.getLineWidth(it) }
+        } ?: 0f
+        val width = max(rowWidth, if (parts == null) 0f else 400f * unit)
+        val height = clockHeight + rows.sumOf { it.height } + gap * (rows.size - 1).coerceAtLeast(0)
+        val bitmap = Bitmap.createBitmap(width.roundToInt().coerceAtLeast(1) + 2 * pad,
+            height.roundToInt().coerceAtLeast(1) + 2 * pad, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val cx = bitmap.width / 2f
+        if (parts != null) {
+            val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = style.bodyTextColor.toInt()
+                setShadowLayer(4f * unit, 0f, 2f * unit, 0x99000000.toInt())
+            }
+            Clock3Digits.draw(canvas, parts.hm, cx, pad.toFloat(), unit, ink, style.accentColor.toInt())
+        }
+        canvas.translate(cx - cap / 2f, pad + clockHeight)
+        for (layout in rows) {
+            layout.draw(canvas)
+            canvas.translate(0f, layout.height + gap)
+        }
+        return Block(bitmap, pad, pad)
     }
 
     /**

@@ -15,6 +15,20 @@ class TemplateOrderTest {
 
     @Test fun upgradeWithoutSavedIdsKeepsExistingOrder() {
         assertEquals(all, templatesInSavedOrder(all, emptyList()))
+        assertEquals(ids.indexOf("today_clock2") + 1, ids.indexOf("today_clock3"))
+    }
+
+    @Test fun upgradeInsertsClock3AfterMovedClock2AndPreservesOtherTemplates() {
+        val old = ids.reversed() - "today_clock3"
+        val expected = old.toMutableList().apply { add(indexOf("today_clock2") + 1, "today_clock3") }
+        val restored = templatesInSavedOrder(all, old + "today_clock2")
+        assertEquals(expected, restored.map { it.id })
+        assertEquals(restored, templatesInSavedOrder(all, expected))
+    }
+
+    @Test fun explicitClock3PositionWinsOnLaterLaunches() {
+        val saved = listOf("today_clock3") + (ids - "today_clock3")
+        assertEquals(saved, templatesInSavedOrder(all, saved).map { it.id })
     }
 
     @Test fun mixImportedNativeAndWebWithoutChangingAnyTemplate() {

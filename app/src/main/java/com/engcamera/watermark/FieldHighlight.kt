@@ -52,7 +52,7 @@ object FieldHighlight {
     /** 原生布局白名单（网页模板走 HTML，首批不支持） */
     private val SUPPORTED_LAYOUTS = setOf(
         "CLASSIC", "MINIMAL", "BORDER_CARD", "SINGLE_LINE", "GRADIENT", "NOTE_CARD",
-        "RECORDER", "TODAY_CARD", "TODAY_CLOCK", "TODAY_CLOCK1", "TODAY_CLOCK2",
+        "RECORDER", "TODAY_CARD", "TODAY_CLOCK", "TODAY_CLOCK1", "TODAY_CLOCK2", "TODAY_CLOCK3",
         "MARK_CARD", "MARK_CARD_LIGHT", "MARK_CLOCK", "PATROL", "LIQUID_GLASS",
     )
 
@@ -165,7 +165,7 @@ object FieldHighlight {
             color = style.bodyTextColor.toInt()
             if (TemplateFonts.enabled(style.layout)) {
                 typeface = when (style.layout) {
-                    "TODAY_CLOCK", "TODAY_CLOCK2" -> TemplateFonts.emphasis
+                    "TODAY_CLOCK", "TODAY_CLOCK2", "TODAY_CLOCK3" -> TemplateFonts.emphasis
                     else -> TemplateFonts.body
                 }
             }
@@ -246,7 +246,7 @@ object FieldHighlight {
         val names = when (style.layout) {
             "PATROL" -> listOf("黄霓虹", "描金", "白辉", "渐变大字", "柔光")
             "MARK_CLOCK" -> listOf("青霓虹", "描金", "白辉", "渐变大字", "柔光")
-            "TODAY_CLOCK", "TODAY_CLOCK1", "TODAY_CLOCK2" ->
+            "TODAY_CLOCK", "TODAY_CLOCK1", "TODAY_CLOCK2", "TODAY_CLOCK3" ->
                 listOf("金黄霓虹", "描金", "白辉", "渐变大字", "柔光")
             "TODAY_CARD", "MARK_CARD_LIGHT", "NOTE_CARD" ->
                 listOf("深蓝霓虹", "描金", "重影", "渐变大字", "柔光")

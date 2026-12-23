@@ -10,7 +10,7 @@ import androidx.annotation.RequiresApi
 /** 共用图层必须逐次检查 layout，不能把当前模板的字体留给下一张照片。 */
 internal object TemplateFonts {
     fun enabled(layout: String): Boolean = when (layout) {
-        "TODAY_CARD", "TODAY_CLOCK", "TODAY_CLOCK1", "TODAY_CLOCK2",
+        "TODAY_CARD", "TODAY_CLOCK", "TODAY_CLOCK1", "TODAY_CLOCK2", "TODAY_CLOCK3",
         "MARK_CARD", "MARK_CARD_LIGHT", "MARK_CLOCK", "PATROL" -> true
         else -> false
     }

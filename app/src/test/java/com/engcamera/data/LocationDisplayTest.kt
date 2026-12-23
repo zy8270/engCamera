@@ -14,6 +14,18 @@ class LocationDisplayTest {
         navigationFix = point.lat to point.lng)
     private val style = WatermarkStyle(showLatLng = true)
 
+    @Test fun todayClock3CentersTimeAndShowsStreetWithoutCoordinates() {
+        val template = requireNotNull(TemplatePresets.find("today_clock3"))
+        assertEquals("今日-打卡3", template.name)
+        assertEquals(0.5f, template.anchorX)
+        assertEquals(1f, template.anchorY)
+        assertEquals(listOf(FieldType.DATETIME, FieldType.LOCATION), template.fields.map { it.type })
+        assertFalse(com.engcamera.util.TimeFormat.supported(template.style.layout))
+        val fix = DynamicValues(addressParts = AddressParts(city = "东莞市", street = "东莞大道",
+            lat = 23.0, lng = 113.7))
+        assertEquals("东莞市 · 东莞大道", loc.locationText(fix, template.style))
+    }
+
     @Test fun legacySortAndVisiblePostcodeCannotInsertCoordinatesInAddress() {
         val weak = style.copy(addressOrder = "coords,place,district,city,postcode", addressHidden = "")
         val lines = loc.locationLines(gps, weak)
@@ -123,7 +135,7 @@ class LocationDisplayTest {
     }
 
     @Test fun allBuiltinsAndBothWebTemplatesGetOnlyOneCoordinateRow() {
-        assertEquals(17,TemplatePresets.all.size)
+        assertEquals(18,TemplatePresets.all.size)
         for (tpl in TemplatePresets.all) {
             val state=WatermarkState(fields=listOf(loc),templateId=tpl.id,
                 style=tpl.style.copy(showLatLng=true,coordinateStyle=CoordinateStyle(CoordinateFormat.DMS,true,0)))

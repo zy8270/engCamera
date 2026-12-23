@@ -1,6 +1,6 @@
 package com.engcamera.data
 
-/** 恢复时按 ID 匹配。删掉的模板和重复 ID 跳过，版本新增或新导入的模板依次排到末尾。 */
+/** 保留已保存的相对顺序。新增的打卡3跟随打卡2，其余未排序模板仍追加到末尾。 */
 internal fun templatesInSavedOrder(
     available: List<WatermarkTemplate>,
     savedIds: List<String>,
@@ -8,7 +8,13 @@ internal fun templatesInSavedOrder(
     val remaining = linkedMapOf<String, WatermarkTemplate>()
     available.forEach { remaining.putIfAbsent(it.id, it) }
     return buildList {
-        savedIds.forEach { id -> remaining.remove(id)?.let { add(it) } }
+        val insertClock3 = "today_clock3" !in savedIds
+        for (id in savedIds) {
+            add(remaining.remove(id) ?: continue)
+            if (id == "today_clock2" && insertClock3) {
+                remaining.remove("today_clock3")?.let { add(it) }
+            }
+        }
         addAll(remaining.values)
     }
 }
