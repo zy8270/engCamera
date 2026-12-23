@@ -16,6 +16,17 @@
 
 一个自用向的 Android 工程水印相机：拍照 / 录像前实时预览水印，成片直接把水印**烧录**进文件；也可以给相册里已有的图片和视频批量补加水印；多工地用**工程组**一键切换整套水印；连拍多张按红头模板**拼成一张**记录页。无广告、无登录、无云同步。
 
+## 捐赠
+
+感谢你支持工程水印相机的开发与维护。
+
+<a href="https://raw.githubusercontent.com/zy8270/engCamera/main/screenshots/donate-alipay.jpg"><img src="screenshots/donate-alipay.jpg" width="210" alt="支付宝捐赠二维码，点击查看原图" /></a>
+
+捐赠完全自愿，不影响工具下载与使用。付款前请核对收款方信息。<br/>
+点击图片可查看原图。
+
+---
+
 **v0.6.72 · 374** · 2026-12-21 · [engCamera-v0.6.72-374.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.72/engCamera-v0.6.72-374.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
 
 ## v0.6.72 使用指南
