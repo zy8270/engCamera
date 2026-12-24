@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.73/engCamera-v0.6.73-377.apk?sha256=d0aefe27532b1a2eaa8e2685869bddd1f84a82cac8d5bb092847a652a3a51f45">⬇️ Download v0.6.73 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.74/engCamera-v0.6.74-379.apk?sha256=3bef49f6b6798074b24d6b1a19fb60241850246d239ccdc64cc98bee1fd3ad9b">⬇️ Download v0.6.74 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -16,9 +16,11 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.73 · 377** · 2026-12-24 · [engCamera-v0.6.73-377.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.73/engCamera-v0.6.73-377.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.74 · 379** · 2026-12-24 · [engCamera-v0.6.74-379.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.74/engCamera-v0.6.74-379.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.73
+## Using v0.6.74
+
+**Want the time to change with each photo?** Open **Time → Rule**, set a start time, then choose **Add** or **Subtract** and a fixed or random interval. Each successful photo save advances the time. A random interval of 1–5 minutes can be 2 minutes and 37 seconds. Choose **Live** to return to the device clock.
 
 **Want the time centered at the bottom of your photo?** Select **Today Clock-in 3**. The date, weekday and location appear below the large clock. Use the template options to change the colon color, text color and watermark width. On upgrade, the new template appears after Today Clock-in 2 and keeps the rest of your list in order.
 

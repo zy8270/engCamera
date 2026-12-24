@@ -392,7 +392,7 @@ private fun CoordinateEntry(
 }
 
 @Composable
-private fun ChoiceBar(
+internal fun ChoiceBar(
     labels: List<String>, index: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit,
 ) {
     val palette = MaterialTheme.colorScheme

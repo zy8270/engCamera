@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · 工程水印相机 · engineering Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.73/engCamera-v0.6.73-377.apk?sha256=d0aefe27532b1a2eaa8e2685869bddd1f84a82cac8d5bb092847a652a3a51f45">⬇️ 下载安卓版 v0.6.73（Cloudflare 镜像）</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.74/engCamera-v0.6.74-379.apk?sha256=3bef49f6b6798074b24d6b1a19fb60241850246d239ccdc64cc98bee1fd3ad9b">⬇️ 下载安卓版 v0.6.74（Cloudflare 镜像）</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases 备用</a>
   ·
@@ -33,9 +33,11 @@
 
 ---
 
-**v0.6.73 · 377** · 2026-12-24 · [engCamera-v0.6.73-377.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.73/engCamera-v0.6.73-377.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
+**v0.6.74 · 379** · 2026-12-24 · [engCamera-v0.6.74-379.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.74/engCamera-v0.6.74-379.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
 
-## v0.6.73 使用指南
+## v0.6.74 使用指南
+
+**想让每张照片的时间自动变化？** 点「时间」→「规则」，设好起始时间，选递增或递减，再选固定或随机间隔。每保存一张照片，下一张就按规则变化。选 1～5 分钟时，实际间隔可以是 2 分 37 秒。选「实时」即可恢复手机时间。
 
 **想让时间在照片底部居中？** 在模板列表里选择「今日-打卡3」。大号时分下方依次显示日期、星期和地点。打开模板选项可调整冒号颜色、文字颜色和水印宽度。首次升级时，新模板紧跟「今日·打卡2」，其余模板的相对顺序不变。
 

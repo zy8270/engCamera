@@ -559,6 +559,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
         locationStyle: com.engcamera.data.WatermarkStyle? = null,
         customCoordinates: com.engcamera.data.WatermarkCoordinates? = null,
         continuousLocation: Boolean? = null,
+        timeStep: com.engcamera.data.TimeStep? = null,
     ) {
         repo.update(continuousLocation = continuousLocation) { s ->
             s.copy(
@@ -570,7 +571,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
                 fields = s.fields.map {
                     if (it.id == id) {
                         it.copy(
-                            label = label, value = value, isTitle = isTitle,
+                            label = label, value = value, isTitle = isTitle, timeStep = timeStep,
                             enabled = if (enable) true else it.enabled,
                             pickedAddress = pickedAddress,
                             customCoordinates = customCoordinates,

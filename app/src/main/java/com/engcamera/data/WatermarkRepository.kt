@@ -805,10 +805,11 @@ class WatermarkRepository(private val context: Context) {
     }
 
     /** 成片保存成功后在主线程调用。保存期间如已切组，只递增原目标工程，不能影响新组。 */
-    fun incrementCount(projectId: String) {
+    fun onPhotoSaved(projectId: String, saved: WatermarkState, countPhoto: Boolean = true) {
         val groups = _projects.value
         val entry = groups.projects.firstOrNull { it.id == projectId } ?: return
-        val next = entry.state.incrementPhotoCount()
+        val timed = entry.state.advancePhotoTime(saved)
+        val next = if (countPhoto) timed.incrementPhotoCount() else timed
         if (next === entry.state) return
         if (groups.current == projectId) {
             update { next }
@@ -1026,6 +1027,7 @@ class WatermarkRepository(private val context: Context) {
                 type = def.type,
                 label = def.label,
                 value = existing?.value.orEmpty(),
+                timeStep = existing?.timeStep,
                 pickedAddress = existing?.pickedAddress,
                 customCoordinates = existing?.customCoordinates,
                 // 字段开关跟随用户现状（用户需求 2026-10-17）：切模板不改数据和开关；

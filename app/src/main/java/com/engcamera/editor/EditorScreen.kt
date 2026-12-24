@@ -159,6 +159,8 @@ import com.engcamera.data.addressKeyLabel
 import com.engcamera.data.locationLines
 import com.engcamera.data.navigationUrl
 import com.engcamera.data.parseAddressKeys
+import com.engcamera.data.TimeStep
+import com.engcamera.util.TimeFormat
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.TemplateBackend
 import com.engcamera.data.WatermarkTemplates
@@ -992,12 +994,12 @@ fun EditorScreen(
                 vm.setFieldHighlight(field.id, on, preset, scale, glow, color, persist)
             },
             onDismiss = { editingField = null },
-            onConfirm = { label, value, isTitle ->
-                vm.updateField(field.id, label, value, isTitle)
+            onConfirm = { label, value, isTitle, step ->
+                vm.updateField(field.id, label, value, isTitle, timeStep = step)
                 editingField = null
             },
-            onConfirmAndSave = { label, value, isTitle ->
-                vm.updateField(field.id, label, value, isTitle)
+            onConfirmAndSave = { label, value, isTitle, step ->
+                vm.updateField(field.id, label, value, isTitle, timeStep = step)
                 editingField = null
                 exitEditor()
             },
@@ -1541,7 +1543,13 @@ private fun FieldRow(
         onDelete = if (!qr && field.deletable) onDelete else null,
     ) {
         if (field.isTitle) FieldTag(I18n.t("标题"))
-        if (field.type in AUTO_FIELD_TYPES && (field.value.isNotBlank() || field.pickedAddress != null || customPoint)) {
+        if (field.type == FieldType.DATETIME) {
+            FieldTag(I18n.t(when {
+                field.timeStep != null -> "规则"
+                field.value.isNotBlank() -> "自定义"
+                else -> "实时"
+            }), custom = field.value.isNotBlank())
+        } else if (field.type in AUTO_FIELD_TYPES && (field.value.isNotBlank() || field.pickedAddress != null || customPoint)) {
             FieldTag(I18n.t("自定义"), custom = true)
         }
         if (field.highlight && field.deletable && field.type != FieldType.IMAGE) {
@@ -1820,8 +1828,8 @@ internal fun EditFieldDialog(
     previewDynamic: DynamicValues,
     onHighlightChange: (Boolean, Int, Float, Float, Long, Boolean) -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (label: String, value: String, isTitle: Boolean) -> Unit,
-    onConfirmAndSave: (label: String, value: String, isTitle: Boolean) -> Unit,
+    onConfirm: (label: String, value: String, isTitle: Boolean, step: TimeStep?) -> Unit,
+    onConfirmAndSave: (label: String, value: String, isTitle: Boolean, step: TimeStep?) -> Unit,
     /** 重置/清空（时间/位置/天气回自动、计数回 1）：不自动打开字段开关 */
     onResetField: (label: String, value: String, isTitle: Boolean) -> Unit,
     /**
@@ -1941,15 +1949,24 @@ val isTextNote = field.type == FieldType.NOTE || field.type == FieldType.CUSTOM
     var draftFormat by remember(field.id) { mutableStateOf(timeFormat) }
     var draftEmoji by remember(field.id) { mutableStateOf(weatherEmojiOn) }
 
+    var stepping by remember(field.id) { mutableStateOf(isDateTime && field.timeStep != null) }
+    var draftStep by remember(field.id) { mutableStateOf(field.timeStep?.let { StepDraft(it) } ?: StepDraft()) }
+    val start = remember(stepping, value) { if (stepping) TimeFormat.parseToDate(value) else null }
+    val rule = if (stepping) draftStep.rule() else null
+
     fun submit(save: Boolean) {
+        val submitted = if (stepping) {
+            if (start == null || rule == null) return
+            TimeFormat.format(TimeFormat.DEFAULT, start)
+        } else effectiveValue()
         if (isDateTime && draftFormat != timeFormat) onTimeFormatChange(draftFormat)
         if (isWeather && draftEmoji != weatherEmojiOn) onWeatherEmojiChange(draftEmoji)
-        if (save) onConfirmAndSave(label, effectiveValue(), isTitle)
-        else onConfirm(label, effectiveValue(), isTitle)
+        if (save) onConfirmAndSave(label, submitted, isTitle, rule)
+        else onConfirm(label, submitted, isTitle, rule)
     }
 
     fun requestSubmit(save: Boolean) {
-        if (isDateTime && inputEdited && value.isNotBlank()) {
+        if (isDateTime && !stepping && inputEdited && value.isNotBlank()) {
             saveAndBackAfterFreeze = save
             confirmTimeFreeze = true
         } else submit(save)
@@ -1966,7 +1983,9 @@ val isTextNote = field.type == FieldType.NOTE || field.type == FieldType.CUSTOM
         else -> "编辑字段"
     })
     val source = if (field.type in AUTO_FIELD_TYPES) I18n.t(when {
+        stepping -> "规则"
         willBeCustom() -> "自定义"
+        isDateTime && !frozen -> "实时"
         frozen -> "拍摄时"
         else -> "自动"
     }) else null
@@ -2014,6 +2033,23 @@ val isTextNote = field.type == FieldType.NOTE || field.type == FieldType.CUSTOM
             }
             Column(Modifier.fillMaxWidth().verticalScroll(bodyScroll),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (isDateTime) {
+                    val mode = if (stepping) 2 else if (willBeCustom()) 1 else 0
+                    ChoiceBar(listOf(I18n.t(if (frozen) "拍摄时" else "实时"), I18n.t("自定义"), I18n.t("规则")), mode) { selected ->
+                        if (mode != selected) {
+                            stopEditing()
+                            stepping = selected == 2
+                            when (selected) {
+                                0 -> applyAutoText(TimeFormat.apply(currentTime, draftFormat))
+                                1 -> markUserEdit(value.ifBlank { currentTime })
+                                2 -> {
+                                    val raw = if (mode == 0) currentTime else value
+                                    markUserEdit(TimeFormat.apply(raw, TimeFormat.DEFAULT))
+                                }
+                            }
+                        }
+                    }
+                }
                 val content = @Composable { modifier: Modifier ->
                     OutlinedTextField(
                         value = valueTfv,
@@ -2033,6 +2069,7 @@ val isTextNote = field.type == FieldType.NOTE || field.type == FieldType.CUSTOM
                         },
                         modifier = modifier.focusRequester(valueFocus),
                         label = { Text(I18n.t(when {
+                            stepping -> "起始时间"
                             isDateTime -> "时间"
                             isWeather -> "天气"
                             isCount -> "数值"
@@ -2111,6 +2148,15 @@ val isTextNote = field.type == FieldType.NOTE || field.type == FieldType.CUSTOM
                         }
                     }
                 }
+                if (stepping) {
+                    TimeStepControls(draftStep, start) { draftStep = it }
+                    val visibleFormat = if (timeFormatSupported) draftFormat else "HH:mm"
+                    if (rule != null && ('m' !in visibleFormat ||
+                            ('s' !in visibleFormat && rule.minimum * rule.unitSeconds < 60))) {
+                        Text(I18n.t("当前格式会隐藏部分时间，相邻照片可能显示相同的时间"),
+                            style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant)
+                    }
+                }
                 when {
                     isCount -> Text(I18n.t("保存照片后自动加 1，最多输入 6 位数字"),
                         style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant)
@@ -2146,6 +2192,7 @@ val isTextNote = field.type == FieldType.NOTE || field.type == FieldType.CUSTOM
         },
         confirmButton = {
             FieldActions(onDismiss, onPrimary = { requestSubmit(true) }, onApply = { requestSubmit(false) },
+                enabled = !stepping || (start != null && rule != null),
                 onReset = if (isDateTime || isWeather || isVerify || isSubtitle || isCount) ({
                     onResetField(label, if (isCount) "1" else "", isTitle)
                 }) else null)
@@ -2155,7 +2202,7 @@ val isTextNote = field.type == FieldType.NOTE || field.type == FieldType.CUSTOM
     if (showDateTimePicker) {
         DateTimeWheelDialog(
             initial = com.engcamera.util.TimeFormat.parseToDate(value) ?: java.util.Date(),
-            pattern = draftFormat,
+            pattern = if (stepping) TimeFormat.DEFAULT else draftFormat,
             onDismiss = { showDateTimePicker = false },
             onConfirm = { text ->
                 // 选完即视为用户输入（进入自定义），与打字同语义
@@ -2177,7 +2224,7 @@ val isTextNote = field.type == FieldType.NOTE || field.type == FieldType.CUSTOM
                 // 只动显示、不动 inputEdited/autoFilled——换写法不是用户自定义输入
                 // （解析不了的自定义文字原样保留，不吞用户内容）
                 val reformatted = com.engcamera.util.TimeFormat.apply(value, pattern)
-                if (reformatted != value) setValueText(reformatted)
+                if (!stepping && reformatted != value) setValueText(reformatted)
                 showTimeFormatPicker = false
             },
         )

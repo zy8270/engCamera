@@ -1241,12 +1241,16 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             src
         }
         // 导入照片的画面已转正，在图内模式中保持原有的纵向锁定。
+        val projectId = projects.value.current
         val effective = watermark.value
         val importedValues = dynamic.value.copy(navigationFix = navigationFix)
         val out = renderPhoto(upright, effective, importedValues, 0, container.repository.fullScreenWatermark.value)
         try {
             annotateOutput(out, upright.height, annotations, textItems)
             MediaSaver.saveBitmap(context, out, treeUri = saveTreeUri(), projectName = currentProjectName())
+            withContext(Dispatchers.Main.immediate) {
+                container.repository.onPhotoSaved(projectId, effective, countPhoto = false)
+            }
         } finally {
             upright.recycle()
             out.recycle()
@@ -1578,7 +1582,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             viewModelScope.launch(Dispatchers.IO) {
                 try {
                     burnAndSave(file, frameRotation, mirror, capturedState, capturedValues)
-                    withContext(Dispatchers.Main.immediate) { container.repository.incrementCount(captureProject) }
+                    withContext(Dispatchers.Main.immediate) { container.repository.onPhotoSaved(captureProject, capturedState) }
                     _ui.update { it.copy(capturing = false) }
                     _mediaVersion.value += 1
                 } catch (t: Throwable) {
@@ -1753,7 +1757,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                     target.state, confirmation.dynamic, target.name,
                     st.annotations, st.textItems,
                 )
-                withContext(Dispatchers.Main.immediate) { container.repository.incrementCount(target.id) }
+                withContext(Dispatchers.Main.immediate) { container.repository.onPhotoSaved(target.id, target.state) }
                 _ui.update { it.copy(capturing = false) }
                 _mediaVersion.value += 1
             } catch (t: Throwable) {

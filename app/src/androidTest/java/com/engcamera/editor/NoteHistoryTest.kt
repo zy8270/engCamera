@@ -23,25 +23,40 @@ class NoteHistoryTest {
 
     @After fun restoreLanguage() { I18n.mode = originalLanguage }
 
-    private fun show() {
+    private var submittedStep: TimeStep? = null
+
+    private fun show(field: WatermarkField = WatermarkField("note", FieldType.NOTE, "备注", "原备注")) {
         I18n.mode = AppLanguageMode.ZH
         compose.setContent {
             MaterialTheme {
                 EditFieldDialog(
-                    field = WatermarkField("note", FieldType.NOTE, "备注", "原备注"),
+                    field = field,
                     history = history, autoWeather = "", frozen = false, refreshingWeather = false,
-                    weatherError = "", currentTime = "", weatherEmojiOn = false,
+                    weatherError = "", currentTime = "2026-01-01 10:00:30", weatherEmojiOn = false,
                     onWeatherEmojiChange = {}, onRefreshWeather = {}, timeFormatSupported = false,
                     timeFormat = "", onTimeFormatChange = {}, logoSupported = false, logoEnabled = false,
                     logoFile = "", logoSize = 1f, onLogoEnabledChange = {}, onPickLogo = {},
                     onResetLogo = {}, onLogoSizeChange = {}, highlightSupported = true,
                     templateStyle = WatermarkStyle(), previewState = WatermarkState(),
                     previewDynamic = DynamicValues(), onHighlightChange = { _, _, _, _, _, _ -> },
-                    onDismiss = {}, onConfirm = { _, value, _ -> submitted = value },
-                    onConfirmAndSave = { _, value, _ -> submitted = value },
+                    onDismiss = {}, onConfirm = { _, value, _, step -> submitted = value; submittedStep = step },
+                    onConfirmAndSave = { _, value, _, _ -> submitted = value },
                     onResetField = { _, _, _ -> }, onPickImage = { _, _ -> },
                 )
             }
+        }
+    }
+
+    @Test fun timeRuleUsesFullStartAndSkipsFreezePrompt() {
+        show(WatermarkField("time", FieldType.DATETIME, "时间", ""))
+        compose.onNodeWithText("规则").performClick()
+        compose.onNodeWithText("递减").performScrollTo().performClick()
+        compose.onNodeWithText("随机").performScrollTo().performClick()
+        compose.onNodeWithText("保存后，下一张为 09:55:30 ～ 09:59:30").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("确定").performClick()
+        compose.runOnIdle {
+            assertEquals("2026-01-01 10:00:30", submitted)
+            assertEquals(TimeStep(1, 5, 60, true), submittedStep)
         }
     }
 

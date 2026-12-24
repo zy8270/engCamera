@@ -127,6 +127,7 @@ data class WatermarkField(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val customCoordinates: WatermarkCoordinates? = null,
+    val timeStep: TimeStep? = null,
 )
 
 /** 水印样式（对应计划书 6.2，颜色为 ARGB Long） */
