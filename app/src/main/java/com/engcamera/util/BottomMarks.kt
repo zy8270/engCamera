@@ -1,6 +1,7 @@
 package com.engcamera.util
 
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
@@ -349,6 +350,22 @@ object BottomMarks {
         return w * (BADGE_CODE_GAP_RATIO + L1_L2_GAP_RATIO) + (pillH + l2InkH) / 2f + l1InkH
     }
 
+    private data class OuterShadow(val mask: Bitmap, val dx: Int, val dy: Int)
+    private val shadows = java.util.WeakHashMap<Bitmap, OuterShadow>()
+
+    // 角标源图只读。按源尺寸模糊一次，预览和成片按相同比例缩放阴影。
+    private fun outerShadow(source: Bitmap): OuterShadow = synchronized(shadows) {
+        shadows.getOrPut(source) {
+            val offset = IntArray(2)
+            val paint = Paint().apply {
+                val radius = (maxOf(source.width, source.height) * 0.016f).coerceAtLeast(0.5f)
+                maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.OUTER)
+            }
+            val mask = source.extractAlpha(paint, offset)
+            OuterShadow(mask, offset[0], offset[1])
+        }
+    }
+
     /**
      * 画外部导入的角标图片：右对齐。
      * 图片底边同样要给防伪行让位（否则两者重叠），与默认角标的 [badgeBottom] 规则一致。
@@ -383,9 +400,15 @@ object BottomMarks {
         }
         val badgeBottom = codeInkTop - if (code.isNotBlank()) w * BADGE_CODE_GAP_RATIO else 0f
         val dst = RectF(right - iw, badgeBottom - ih, right, badgeBottom)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            setShadowLayer(w * 0.004f, w * 0.001f, w * 0.0015f, 0x99000000.toInt())
-        }
+        // 只给透明度蒙版着黑色，不对彩色图调用 setShadowLayer，避免同色重影。
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val shadow = outerShadow(bmp)
+        val left = dst.left + shadow.dx * scale
+        val top = dst.top + shadow.dy * scale
+        val bounds = RectF(left, top, left + shadow.mask.width * scale, top + shadow.mask.height * scale)
+        paint.color = 0x38000000
+        canvas.drawBitmap(shadow.mask, null, bounds, paint)
+        paint.alpha = 255
         canvas.drawBitmap(bmp, null, dst, paint)
         return ih + if (code.isNotBlank()) w * BADGE_CODE_GAP_RATIO else 0f
     }

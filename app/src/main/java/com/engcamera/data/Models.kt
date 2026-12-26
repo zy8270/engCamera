@@ -320,7 +320,7 @@ data class WatermarkState(
      */
     val brandBadge: Boolean = true,
     /**
-     * 外部导入的角标图片文件名（空 = 内置默认文字角标「工程水印 / 相机 真实可验」，
+     * 在线角标键 online:编号 或外部导入的角标图片文件名（空 = 内置默认文字角标「工程水印 / 相机 真实可验」，
      * 代码绘制不打包图片；实际文件在 filesDir/brand_badge/ 下）。
      */
     val brandBadgeFile: String = "",

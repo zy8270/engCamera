@@ -171,6 +171,7 @@ import com.engcamera.ui.theme.LocalAppDarkTheme
 import com.engcamera.watermark.WatermarkRenderer
 import kotlin.math.roundToInt
 import com.engcamera.i18n.I18n
+import com.engcamera.util.OnlineBadges
 
 /** 水印编辑器（计划书 3.4）：字段增删、启用禁用、拖动排序、重力开关，修改即时保存。
  *
@@ -1138,6 +1139,7 @@ fun EditorScreen(
             onAntiFakeEnabledChange = { vm.setAntiFake(it) },
             // 品牌角标：即时生效，不走「确定」提交（与 LogoRow 同款交互）
             onBadgeEnabledChange = { vm.setBrandBadge(it) },
+            onPickOnline = vm::setOnlineBadge,
             onPickBadge = { uri -> vm.setBrandBadgeImage(uri) },
             onResetBadge = { vm.resetBrandBadgeImage() },
             onLine1Change = { vm.setBrandBadgeLine1(it) },
@@ -1220,6 +1222,7 @@ private fun AntiFakeDialog(
     onAutoGenerate: () -> Unit,
     onAntiFakeEnabledChange: (Boolean) -> Unit,
     onBadgeEnabledChange: (Boolean) -> Unit,
+    onPickOnline: (String) -> Unit,
     onPickBadge: (android.net.Uri) -> Unit,
     onResetBadge: () -> Unit,
     onLine1Change: (String) -> Unit,
@@ -1235,8 +1238,25 @@ private fun AntiFakeDialog(
     val badgePickLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
     ) { uri -> if (uri != null) onPickBadge(uri) }
-    // 位图随 badgeFile 变化重建（选图后立刻换缩略图）
-    val badgeBmp = remember(badgeFile) {
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) {
+        BadgePicker(
+            selected = badgeFile,
+            onDismiss = { choosing = false },
+            onSelect = { key ->
+                choosing = false
+                onPickOnline(key)
+            },
+            onLocal = {
+                choosing = false
+                badgePickLauncher.launch(
+                    androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            },
+        )
+    }
+    val online by OnlineBadges.current.collectAsState()
+    val badgeBmp = remember(badgeFile, online) {
         com.engcamera.util.BrandBadgeImage.current(badgeFile)
     }
     // 选了图片就把文字抽屉收起来（v0.6.42）：「编辑文字」按钮同时隐藏，
@@ -1282,6 +1302,8 @@ private fun AntiFakeDialog(
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 FieldSwitch(I18n.t("品牌角标"), I18n.t(when {
                     !badgeEnabled -> "未启用"
+                    OnlineBadges.isOnline(badgeFile) && badgeBmp == null -> "在线角标不可用，暂用文字角标"
+                    OnlineBadges.isOnline(badgeFile) -> "已使用在线角标"
                     badgeFile.isNotBlank() -> "已使用自定义图片"
                     badgeLine1.isNotBlank() || badgeLine2.isNotBlank() || badgePill.isNotBlank() -> "已使用自定义文字"
                     else -> "使用默认角标"
@@ -1314,13 +1336,7 @@ private fun AntiFakeDialog(
                         }
                         // 选图
                         TextButton(
-                            onClick = {
-                                badgePickLauncher.launch(
-                                    androidx.activity.result.PickVisualMediaRequest(
-                                        ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                    ),
-                                )
-                            },
+                            onClick = { choosing = true },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                         ) {
                             // 有自定义图就显示缩略图，否则只显示按钮文字
@@ -1330,9 +1346,9 @@ private fun AntiFakeDialog(
                                     contentDescription = null,
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
-                                        .size(20.dp)
+                                        .size(32.dp, 24.dp)
                                         .clip(RoundedCornerShape(4.dp))
-                                        .background(Color.White),
+                                        .background(Color(0xFF323740)),
                                 )
                                 Spacer(Modifier.width(4.dp))
                             }

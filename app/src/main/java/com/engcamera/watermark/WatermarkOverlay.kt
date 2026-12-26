@@ -757,7 +757,8 @@ fun WatermarkOverlay(
         val visibleStamp = stamp?.takeIf { it == prepared }
         val showMarks = state.marksEnabled && (state.antiFake || state.brandBadge)
         if ((showMarks || visibleStamp != null) && widthPx > 0 && heightPx > 0) {
-            val badgeBmp = remember(showMarks, state.brandBadge, state.brandBadgeFile) {
+            val online by com.engcamera.util.OnlineBadges.current.collectAsState()
+            val badgeBmp = remember(showMarks, state.brandBadge, state.brandBadgeFile, online) {
                 if (showMarks && state.brandBadge) {
                     com.engcamera.util.BrandBadgeImage.current(state.brandBadgeFile)
                 } else null

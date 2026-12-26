@@ -39,6 +39,7 @@ object BrandBadgeImage {
      * （调用方据此回退到内置默认文字角标，不崩）。
      */
     fun current(fileName: String): Bitmap? {
+        if (OnlineBadges.isOnline(fileName)) return OnlineBadges.current.value[fileName]
         val ctx = appContext ?: return null
         if (fileName.isBlank()) return null
         cache[fileName]?.let { if (!it.isRecycled) return it }

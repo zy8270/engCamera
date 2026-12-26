@@ -78,6 +78,21 @@ class BottomMarksRenderTest {
     }
 
     @Test
+    fun imageBadgeHasNoOffsetCopy() {
+        val badge = Bitmap.createBitmap(320, 80, Bitmap.Config.ARGB_8888)
+        badge.eraseColor(0xFFFBD272.toInt())
+        val frame = Bitmap.createBitmap(2000, 500, Bitmap.Config.ARGB_8888)
+        BottomMarks.drawBottomCorner(Canvas(frame), frame.width, frame.height, null, badge)
+        val x = (frame.width - com.engcamera.util.AntiCounterfeit.stripRightInset(2000f) - 80).toInt()
+        val bottom = frame.height - com.engcamera.util.AntiCounterfeit.stripBottomInset(500f)
+        assertTrue(frame.getPixel(x, bottom.toInt() - 5) == 0xFFFBD272.toInt())
+        val edge = frame.getPixel(x, bottom.toInt() + 1)
+        assertTrue(Color.alpha(edge) in 1..56)
+        assertTrue((edge and 0xFFFFFF) == 0)
+        assertTrue(frame.getPixel(x, bottom.toInt() - 100) == Color.TRANSPARENT)
+    }
+
+    @Test
     fun renderImportedImage() {
         BottomMarks.ensureFonts(ctx)
         // 造一张假的「公司 logo」验证外部导入路径（不依赖相册）

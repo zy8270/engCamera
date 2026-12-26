@@ -1,6 +1,15 @@
 package com.engcamera
 
 import android.os.Bundle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.engcamera.util.OnlineBadges
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -99,6 +108,20 @@ class MainActivity : ComponentActivity() {
             lastDrawUptime = android.os.SystemClock.uptimeMillis()
         }
         val container = (application as EngCameraApp).container
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                container.repository.state.map {
+                    it.marksEnabled && it.brandBadge && OnlineBadges.isOnline(it.brandBadgeFile)
+                }.distinctUntilChanged().collectLatest { active ->
+                    if (active) {
+                        while (true) {
+                            OnlineBadges.refresh()
+                            delay(60_000)
+                        }
+                    }
+                }
+            }
+        }
         setContent {
             // 外观主题：跟随系统 / 日间 / 夜间（设置抽屉切换，DataStore 持久化）
             val themeMode by container.repository.themeMode.collectAsState()

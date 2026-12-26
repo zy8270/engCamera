@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · 工程水印相机 · engineering Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.74/engCamera-v0.6.74-379.apk?sha256=3bef49f6b6798074b24d6b1a19fb60241850246d239ccdc64cc98bee1fd3ad9b">⬇️ 下载安卓版 v0.6.74（Cloudflare 镜像）</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.75/engCamera-v0.6.75-382.apk?sha256=e64477a0157c7c2055d21029890fab948717d87af0f0d78f09924f0391c7b980">⬇️ 下载安卓版 v0.6.75（Cloudflare 镜像）</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases 备用</a>
   ·
@@ -33,9 +33,11 @@
 
 ---
 
-**v0.6.74 · 379** · 2026-12-24 · [engCamera-v0.6.74-379.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.74/engCamera-v0.6.74-379.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
+**v0.6.75 · 382** · 2026-12-27 · [engCamera-v0.6.75-382.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.75/engCamera-v0.6.75-382.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
 
-## v0.6.74 使用指南
+## v0.6.75 使用指南
+
+**想换右下角的图片？** 打开「品牌角标」→「选择图片」，点选在线角标，或点「选择本地」从相册导入。在线角标无法加载时会暂时显示文字角标。
 
 **想让每张照片的时间自动变化？** 点「时间」→「规则」，设好起始时间，选递增或递减，再选固定或随机间隔。每保存一张照片，下一张就按规则变化。选 1～5 分钟时，实际间隔可以是 2 分 37 秒。选「实时」即可恢复手机时间。
 

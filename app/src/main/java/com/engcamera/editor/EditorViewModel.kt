@@ -212,6 +212,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
     // ---------- v0.6.31 右下角品牌角标（Issue #5） ----------
 
     /** 品牌角标开关（默认开：内置默认文字角标） */
+    fun setOnlineBadge(key: String) {
+        if (key in com.engcamera.util.OnlineBadges.current.value) {
+            repo.update { it.copy(brandBadgeFile = key, brandBadge = true) }
+        }
+    }
+
     fun setBrandBadge(on: Boolean) = repo.update { it.copy(brandBadge = on) }
 
     /**
