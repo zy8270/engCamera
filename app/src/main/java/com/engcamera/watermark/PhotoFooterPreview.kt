@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -16,13 +15,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Constraints
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.FullScreenWatermarkStore
-import com.engcamera.data.TemplateBackend
 import com.engcamera.data.WatermarkState
-import com.engcamera.data.WatermarkTemplates
 import com.engcamera.i18n.I18n
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -33,26 +29,12 @@ import kotlin.math.roundToInt
 internal fun rememberPhotoFooter(state: WatermarkState, dynamic: DynamicValues, aspect: Float): Bitmap? {
     if (!state.photoFooter) return null
     val fs by FullScreenWatermarkStore.state.collectAsState()
-    val template = WatermarkTemplates.find(state.templateId)
-    val web = template?.backend == TemplateBackend.WEB && state.fields.any { it.enabled && it.type.isText }
-    val values = if (web) WebTemplateRenderer.previewDynamic(dynamic) else dynamic
     val ratio = aspect.takeIf { it.isFinite() && it > 0f } ?: .75f
     val width = (800f * ratio).roundToInt().coerceIn(800, 1440)
     val height = (width / ratio).roundToInt().coerceAtLeast(1)
-    val tick = if (web) WebTemplateRenderer.tick.collectAsState().value else 0L
-    if (web) {
-        val ctx = LocalContext.current
-        val basis = minOf(width, height)
-        val id = WatermarkRenderer.webCacheKey(state, values, basis)
-        LaunchedEffect(id) {
-            if (id != null && WebTemplateRenderer.current(id) == null) {
-                WebTemplateRenderer.warmAsync(ctx, id, template, state, values, basis)
-            }
-        }
-    }
     return key(state.templateId, width, height) {
-        produceState<Bitmap?>(null, state, values, fs, tick) {
-            value = withContext(Dispatchers.Default) { PhotoFooter.preview(width, height, state, values, fs) }
+        produceState<Bitmap?>(null, state, dynamic, fs) {
+            value = withContext(Dispatchers.Default) { PhotoFooter.preview(width, height, state, dynamic, fs) }
         }.value
     }
 }

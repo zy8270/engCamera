@@ -1,6 +1,5 @@
 package com.engcamera.data
 
-import com.engcamera.watermark.TemplateHtml
 import com.engcamera.watermark.rotateFramePosition
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -146,13 +145,8 @@ class NavigationQrTest {
         assertTrue(onlyQr.hasVisibleFields(onlyQr.navigationStamp(fix)))
     }
 
-    @Test fun navIsNotTextAndNeverLeaksIntoWebTemplate() {
-        val fragment = """<p>{{LOCATION}}</p><div data-f="NAV_QR">QR {{NAV_QR}}</div><div data-extra></div>"""
-        val template = WatermarkTemplate("x", "x", TemplateBackend.WEB, html = fragment)
-        val state = WatermarkState(fields = listOf(location, nav))
-        val result = TemplateHtml.buildDocument(template, state, fix)!!
-        assertFalse("QR" in result || "导航" in result || "113." in result)
-        assertEquals(listOf(FieldType.LOCATION), TemplateHtml.parseImport(fragment, "x")!!.second.map { it.type })
+    @Test fun navIsNotText() {
+        assertFalse(FieldType.NAV_QR.isText)
     }
 
     @Test fun videoGridRotatesInQuarterTurns() {

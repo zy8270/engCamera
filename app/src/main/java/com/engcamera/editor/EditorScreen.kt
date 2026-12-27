@@ -163,7 +163,6 @@ import com.engcamera.data.parseAddressKeys
 import com.engcamera.data.TimeStep
 import com.engcamera.util.TimeFormat
 import com.engcamera.data.WatermarkField
-import com.engcamera.data.TemplateBackend
 import com.engcamera.data.WatermarkTemplates
 import com.engcamera.ui.Disclosure
 import com.engcamera.ui.ProjectGroupGlyph
@@ -986,9 +985,7 @@ fun EditorScreen(
             onResetLogo = { vm.resetLogo() },
             onLogoSizeChange = { vm.setTemplateScalar("logoSize", it) },
             // 字段高亮（v0.6.66）：入口只在普通文字字段（deletable）出现；
-            // 网页模板走 HTML 渲染，首批不支持（按钮置灰）
-            highlightSupported = WatermarkTemplates.find(state.templateId)?.backend
-                ?.let { it == TemplateBackend.NATIVE } ?: true,
+            highlightSupported = true,
             templateStyle = state.style,
             previewState = state,
             previewDynamic = dynamic,
@@ -1541,7 +1538,9 @@ private fun FieldRow(
             } else I18n.t(if (continuousLocation) "持续定位（可点此处手动编辑）" else "自动定位（可点此处手动编辑）")
             FieldType.COUNT -> I18n.t("每次拍照自动 +1")
             FieldType.WEATHER -> I18n.t("自动获取天气（可手动填写）")
-            FieldType.VERIFY -> I18n.t("默认：已验证照片真实性")
+            FieldType.VERIFY -> if (style.layout == "WATER_CLOCK") {
+                "默认：" + com.engcamera.data.TemplatePresets.WATER_CLOCK_VERIFY
+            } else I18n.t("默认：已验证照片真实性")
             FieldType.SUBTITLE -> I18n.t("默认：执勤巡逻")
             FieldType.IMAGE -> I18n.t("未选择图片")
             else -> I18n.t("未填写")
@@ -2094,7 +2093,8 @@ val isTextNote = field.type == FieldType.NOTE || field.type == FieldType.CUSTOM
                             else -> "内容"
                         })) },
                         placeholder = when {
-                            isVerify -> {{ Text(I18n.t("已验证照片真实性")) }}
+                            isVerify -> {{ Text(if (templateStyle.layout == "WATER_CLOCK")
+                                com.engcamera.data.TemplatePresets.WATER_CLOCK_VERIFY else I18n.t("已验证照片真实性")) }}
                             isSubtitle -> {{ Text(I18n.t("执勤巡逻")) }}
                             isWeather -> {{ Text(I18n.t("拍照时自动获取")) }}
                             else -> null

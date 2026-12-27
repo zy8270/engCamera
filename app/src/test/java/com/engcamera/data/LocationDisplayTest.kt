@@ -1,6 +1,5 @@
 package com.engcamera.data
 
-import com.engcamera.watermark.TemplateHtml
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
@@ -134,33 +133,15 @@ class LocationDisplayTest {
         assertEquals(new,json.decodeFromString<WatermarkStyle>(json.encodeToString(new)))
     }
 
-    @Test fun allBuiltinsAndBothWebTemplatesGetOnlyOneCoordinateRow() {
-        assertEquals(18,TemplatePresets.all.size)
+    @Test fun allBuiltinsGetOnlyOneCoordinateRow() {
         for (tpl in TemplatePresets.all) {
             val state=WatermarkState(fields=listOf(loc),templateId=tpl.id,
                 style=tpl.style.copy(showLatLng=true,coordinateStyle=CoordinateStyle(CoordinateFormat.DMS,true,0)))
             val coords="113°15′00″E, 23°07′30″N"
-            val value=TemplateHtml.valueOf(FieldType.LOCATION,loc.label,state,gps)
+            val value=loc.locationText(gps, state.style)
             assertEquals(tpl.id,2,value.lines().size)
             assertEquals(tpl.id,coords,value.lines().last())
-            if (tpl.backend==TemplateBackend.WEB) {
-                val html=TemplateHtml.buildDocument(tpl,state,gps)!!
-                assertEquals(2,html.split(coords).size)
-                assertTrue(html.contains("display:block"))
-                assertFalse(TemplateHtml.buildDocument(tpl,state.copy(style=state.style.copy(showLatLng=false)),gps)!!.contains(coords))
-            }
         }
     }
 
-    @Test fun importedWebTemplateEscapesLocationAndHandlesExtraField() {
-        val t=TemplatePresets.find("film")!!
-        for (html in listOf("<div>{{LOCATION|label=位置}}</div>","<div data-extra></div>")) {
-            val state=WatermarkState(fields=listOf(loc.copy(value="A<&> (23.125,113.25)")),style=style)
-            val body=TemplateHtml.buildDocument(t.copy(html=html),state,gps)!!
-            assertTrue(body.contains("A&lt;&amp;&gt;"))
-            assertFalse(body.contains("A<&>"))
-            assertTrue(body.contains("display:block"))
-            assertEquals(2,body.split("23.125000, 113.250000").size)
-        }
-    }
 }

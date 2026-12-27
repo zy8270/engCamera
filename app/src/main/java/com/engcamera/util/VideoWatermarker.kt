@@ -22,9 +22,7 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.FieldType
-import com.engcamera.data.TemplateBackend
 import com.engcamera.data.WatermarkState
-import com.engcamera.data.WatermarkTemplates
 import com.engcamera.watermark.WatermarkRenderer
 import com.engcamera.watermark.rotateFramePosition
 import java.io.File
@@ -50,7 +48,6 @@ import kotlinx.coroutines.withContext
  *   手动填时间是为了让照片定格，但视频是连续画面，定格的时间看着像坏了。这里把
  *   手动值解析成时刻当"起点"，按帧时间推进（见 [TimeFlow]）。手动值解析不出时刻
  *   （自由文本）或只有日期没时分时保持原样，不吞用户内容。
- * - 网页模板：逐秒重渲 WebView 太慢，时间定格在录像开始时刻。
  * - 新管线失败整体降级为旧静态帧路径（一次性整层位图，时间不流动），
  *   降级也失败由调用方保存无水印原图。
  */
@@ -93,13 +90,8 @@ object VideoWatermarker {
             /**
              * 没有可流动的手动时间返回 null（保持原有"用实时钟"行为）。
              *
-             * 网页模板直接返回 null：它的每一秒都要求 WebView 重渲（缓存键含时间文本，
-             * 见 WebTemplateRenderer.cacheKey），而渲染是主线程 + 阻塞等待，逐秒重渲
-             * 会把整段合成拖成幻灯片。网页模板在视频里本来就定格（见类注释）。
              */
             fun of(state: WatermarkState): TimeFlow? {
-                val tpl = WatermarkTemplates.find(state.templateId)
-                if (tpl?.backend == TemplateBackend.WEB && tpl.html != null) return null
                 val f = state.fields.firstOrNull { it.type == FieldType.DATETIME } ?: return null
                 return TimeFlow(TimeFormat.videoFlowAnchor(f.value) ?: return null)
             }

@@ -326,14 +326,12 @@ private fun TemplateAdjustments(
 private fun SliderOptionRow(opt: TemplateOptionDef, style: WatermarkStyle, onScalar: (String, Float) -> Unit) {
     val current = when (opt.key) {
         "bgOpacity" -> style.bgOpacity.toFloat()
-        "webBgOpacity" -> style.webBgOpacity.toFloat()
         "cornerRatio" -> style.cornerRatio
         "maxWidthRatio" -> style.maxWidthRatio
         "recDotSize" -> style.recDotSize
         "recDotOffset" -> style.recDotOffset
         "recGlow" -> style.recGlow
         "borderWidth" -> style.borderWidth
-        "webScale" -> style.webScale
         "glassCornerRadius" -> style.glassCornerRadius
         "glassRefractionHeight" -> style.glassRefractionHeight
         "glassRefractionOffset" -> style.glassRefractionOffset
@@ -365,9 +363,9 @@ private fun SliderOptionRow(opt: TemplateOptionDef, style: WatermarkStyle, onSca
         else -> opt.min
     }
     val display = when (opt.key) {
-        "bgOpacity", "webBgOpacity", "overallOpacity" -> "${current.roundToInt()}%"
-        // 倍率类（边框粗细/记录点大小/网页整体缩放/阴影大小·扩散·垂直偏移）按 ×N 显示
-        "borderWidth", "recDotSize", "webScale", "textShadow", "shadowSpread", "shadowOffsetY" ->
+        "bgOpacity", "overallOpacity" -> "${current.roundToInt()}%"
+        // 倍率类（边框粗细/记录点大小/阴影大小·扩散·垂直偏移）按 ×N 显示
+        "borderWidth", "recDotSize", "textShadow", "shadowSpread", "shadowOffsetY" ->
             "×" + "%.1f".format(current)
         // 液态玻璃圆角：占短边百分比 0~50（50%=正半圆封顶，默认 15%）
         "glassCornerRadius" -> "${current.roundToInt()}%"

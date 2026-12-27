@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.76/engCamera-v0.6.76-386.apk?sha256=c7737286e5afb7f70bedbe32c7c511123aefcd13493611d3e0df62f9be7f1467">⬇️ Download v0.6.76 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.77/engCamera-v0.6.77-389.apk?sha256=dc0386cdbb71051d5781bf46aee6044c806b6867d8a8a0b19987d9e62a7fc8f8">⬇️ Download v0.6.77 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -16,9 +16,13 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.76 · 386** · 2026-12-27 · [engCamera-v0.6.76-386.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.76/engCamera-v0.6.76-386.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.77 · 389** · 2026-12-27 · [engCamera-v0.6.77-389.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.77/engCamera-v0.6.77-389.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.76
+## Using v0.6.77
+
+**Choose Watermark Clock-in** in the template picker just before Patrol. Upgrading keeps the other templates in their previous relative order. You can edit or hide the verification line. This editable caption cannot certify when a photo was taken.
+
+**Upgrading from a web template?** Projects using Film Slate, Magazine or imported web templates switch to Classic Blue and retain their field contents. Use JSON to share templates between devices. To add the new camera badge, open the brand badge picker and choose the camera icon from the online images.
 
 **Renaming photos or videos?** Select files in the gallery and tap **Rename**. Edit the original name for one file or preview the first two names in a batch. For example, `Site_{time}_{num}` produces `Site_20261227_093015_001.jpg`. Each file keeps its extension.
 
@@ -149,7 +153,7 @@ Downloads and update checks need internet access. Recognition runs on the device
 - **Front / back camera mirror** (v0.6.52): in the "Camera mirror" group of the settings drawer. **The front camera defaults to matching the phone's own selfie behaviour** (mirrored viewfinder and mirrored saved photo); turn it on to flip left/right. The back camera is unmirrored by default; turning it on flips viewfinder and photo together. Viewfinder and output always agree
 - **Gravity-following orientation**: landscape (±90°) / upside-down (180°) output orientation aligns with the system camera, text always upright; the watermark 9-grid position follows **gravity** — pick "bottom" and it stays on the physical bottom in any orientation
 - **Shutter blackout feedback**: the preview flashes black for an instant on success, like a mechanical shutter; burst-friendly
-- **Video watermark: ticking time + rotation sync**: in videos the watermark clock ticks with the recording, and **a time you typed in the editor ticks too** (it starts at the moment you typed and advances with playback; photos still freeze at the typed value); rotating mid-recording keeps position and angle in sync with what the preview showed (ticking time applies to native templates; web templates freeze at record start)
+- **Video watermark: ticking time + rotation sync**: in videos the watermark clock ticks with the recording, and **a time you typed in the editor ticks too** (it starts at the moment you typed and advances with playback; photos still freeze at the typed value); rotating mid-recording keeps position and angle in sync with what the preview showed
 - **Uninterrupted recording + burn-in-proof screen saver** (v0.6.39): the screen stays on while recording so an automatic lock never cuts the clip; after 60 s without touch during a recording the screen goes black except one line — red camcorder icon + "Recording: hh:mm:ss" — with system bars hidden (saves power, avoids burn-in). That line drifts through four positions within the middle quarter of the screen (every 20 s); any touch dismisses the saver
 - **Gravity-rotating UI chrome**: zoom badge / focal capsule / REC badge / flash icon rotate with device orientation without overflowing
 - **Save originals** (setting, off by default): keep an un-watermarked copy alongside; both galleries order watermarked-newest first, original second
@@ -171,7 +175,7 @@ When enabled, the app copies the remaining camera JPEGs to the collage folder in
 ### Watermark
 
 - **Liquid Glass template**: an iOS-style liquid glass card rendered live by the bundled [AndroidLiquidGlassView](https://github.com/QmDeve/AndroidLiquidGlassView) (MIT) — edge refraction + dispersion sampled from the live camera feed, WYSIWYG in preview and burned with the same shader; **videos get true refraction too** (a custom GPU frame effect samples the video itself frame by frame); **gallery-photo watermarking and the confirm page get true refraction as well** (full-resolution static rendering — it refracts wherever you drag it); corner radius (percent of the short side, 50% = full semicircle) / refraction height & offset / tint / dispersion / blur are adjustable, as are text colors, shadow (size / spread / opacity / offset), watermark width and record point; all four orientations run the GPU path at full frame rate (requires Android 13+; older versions fall back to a translucent glass base)
-- **Template system**: 18 built-in — 16 native (classic engineering blue / liquid glass / Today Site / Today Clock-in / Today Clock-in 1 / Today Clock-in 2 / **Today Clock-in 3** / Mark Site / Mark Site White / Mark Clock-in / **Patrol** / minimal white shadow / bordered card / single-line / gradient bar / note card, drawn directly on Canvas at zero cost) + 2 web (film slate / magazine card, offline HTML/CSS); **default template is classic engineering blue with the watermark at the bottom-left** (v0.6.44); each template exposes its own knobs (title/body/background colors, border, radius, gradient base, width, web scale…), saved per project; web templates export/import as HTML, and any template exports whole (fields/styles/position) to clipboard or file for another device
+- **Watermark templates** include 17 native layouts. Classic Engineering Blue appears at the bottom left by default. Watermark Clock-in appears immediately before Patrol. Each project saves its own settings. Export fields, styling and placement as JSON to the clipboard or a file for import on another device.
 - **Template order** is independent of the active watermark. Tap a card to apply it. New imports appear at the end of the list and can be moved between built-in templates.
 - **Bundled fonts** keep text weight consistent across phones and Android bold text settings in eight Today, Mark and Patrol templates. Adding the fonts in v0.6.66 increased the APK size from 22.50 MiB to 28.55 MiB. Most of the extra 6.05 MiB came from Noto Sans SC, which renders Chinese place names, project names and custom notes offline.
 - **Clock-in / site-record template series**: Today Clock-in / Today Clock-in 1 / Today Clock-in 2 / Mark Clock-in show a big time with date / weekday / weather and address notes, styled after mainstream clock-in cameras; Mark series adds a title bar with justified label columns; the radial backdrop shadow (width / height / strength / spread / color) has dedicated sliders, the Today series supports multiple note lines on a white-to-transparent fade, and Mark Site keeps a dedicated "contractor" field (placeholder when empty) pinned to the bottom; **Today Clock-in 2** (v0.6.62): no card, no badge — the note gets its own top line and a yellow rule runs down the left of the time / place / coordinates rows, address levels are joined with " · " (city + district merge into one group), with five knobs: rule color, text color, width, note font size and note spacing — width also sets the wrap point; **Patrol**: translucent blue card + yellow block title in a hard dilation-outline shadow (**the text is editable** — since v0.6.51 a non-deletable "subtitle" field that falls back to the default "执勤巡逻" when empty) + editable "工作记录" title + sharp chevron band + big Bahnschrift time with an embedded white-blue → white-red → white-blue gradient guilloche texture + red-square address line; card / title-block / text colors and width are adjustable
@@ -214,7 +218,6 @@ When enabled, the app copies the remaining camera JPEGs to the collage folder in
 | Navigation QR code | ZXing Core 3.5.4 encodes the link locally. The map picker runs at `engcamera.vgcad.com/nav/`. |
 | Offline scanning | Compatible CatScan app, using preview luminance data when enabled |
 | Video watermark | Media3 Transformer 1.11.1 (post-record transcode burn-in) |
-| Web templates | Off-screen WebView (pool + LRU cache + disk thumbnails) |
 | Liquid glass | [AndroidLiquidGlassView](https://github.com/QmDeve/AndroidLiquidGlassView) (AGSL live refraction, MIT) + same-shader CPU burn-in port |
 | Location, place search and weather | FusedLocationProvider, LocationManager, Geocoder, Photon, Open-Meteo |
 | Persistence | DataStore Preferences + kotlinx.serialization |

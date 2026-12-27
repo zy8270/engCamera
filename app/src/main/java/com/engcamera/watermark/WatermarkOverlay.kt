@@ -148,16 +148,6 @@ fun WatermarkOverlay(
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }.roundToInt()
         val heightPx = with(density) { maxHeight.toPx() }.roundToInt()
-        val context = androidx.compose.ui.platform.LocalContext.current
-        // 网页模板渲染完成会 bump tick，触发重组取新缓存位图
-        val webTick by WebTemplateRenderer.tick.collectAsState()
-        // 网页模板预览用"时间截断到分钟"的动态值（缓存键稳定，不每秒重渲 WebView）；
-        // 成片烧录走真实时间，不受影响
-        val isWeb = com.engcamera.data.WatermarkTemplates.find(state.templateId)
-            ?.backend == com.engcamera.data.TemplateBackend.WEB
-        val effDynamic = remember(dynamic, isWeb) {
-            if (isWeb) WebTemplateRenderer.previewDynamic(dynamic) else dynamic
-        }
         val isLiquid = state.style.layout == "LIQUID_GLASS"
         // 玻璃卡 GPU 路径（库 LiquidGlassView 实时采样）。库的采样不感知视图旋转
         // （LiquidGlassimpl.record() 按窗口坐标差裁剪，旋转视图会错向/裁出源外），
@@ -196,7 +186,7 @@ fun WatermarkOverlay(
             value = current
         }
         val block = remember(
-            state.templateId, textFieldsKey, state.style, effDynamic, widthPx, heightPx, scaleByShortSide, rotationDeg, webTick,
+            state.templateId, textFieldsKey, state.style, dynamic, widthPx, heightPx, scaleByShortSide, rotationDeg,
             // 品牌 logo（v0.6.16）：logo 位图参与渲染，切换/开关/换图都要重渲
             state.logoEnabled, state.logoFile,
         ) {
@@ -209,23 +199,9 @@ fun WatermarkOverlay(
                 } else {
                     null
                 }
-                WatermarkRenderer.render(state, scaleBasis, effDynamic, blockWidthOverride = override)
+                WatermarkRenderer.render(state, scaleBasis, dynamic, blockWidthOverride = override)
             } else {
                 null
-            }
-        }
-
-        // 网页模板：缓存未命中时触发后台渲染（完成经 tick 回来重组）
-        // key 必须含 templateId：网页模板间切换时 fields/style 结构相等，效应不重启会漏渲（同 EditorScreen 预览 2026-10-14）。
-        // v0.6.63：用 textFieldsKey（已摘掉图片字段）——拖动图片每帧都改 fields，用它会让效应逐帧重启
-        LaunchedEffect(state.templateId, textFieldsKey, state.style, effDynamic, widthPx, heightPx) {
-            if (widthPx > 0) {
-                val key = WatermarkRenderer.webCacheKey(state, effDynamic, widthPx)
-                if (key != null && WebTemplateRenderer.current(key) == null) {
-                    com.engcamera.data.WatermarkTemplates.find(state.templateId)?.let { tpl ->
-                        WebTemplateRenderer.warmAsync(context, key, tpl, state, effDynamic, widthPx)
-                    }
-                }
             }
         }
 
@@ -252,7 +228,6 @@ fun WatermarkOverlay(
             }
             // 锚点：重力参照系 → 本浮层所在的屏幕参照系（见参数注释）
             val (anchorSx, anchorSy) = WatermarkRenderer.rotateAnchor(state.anchorX, state.anchorY, gravityRollDeg)
-            // 齿轮占位两用：全字段关闭，或网页模板尚未渲染出图（可拖动=改锚点，点击=进编辑器）
             val blockReady = block != null && block.width > 1
             // v0.6.63：图片字段不算"文字字段"——只有图片时不该弹齿轮占位
             // （齿轮画在锚点处，会正好压在默认居中的图片上）。
@@ -260,13 +235,8 @@ fun WatermarkOverlay(
             val hasTextFields = textFieldsKey.any { it.enabled }
             val anyEnabled = state.hasVisibleFields(stamp)
             // 块相对图片需要文字几何。九宫格图片只使用画幅、旋转与重力方向。
-            var blockDw = block?.contentW ?: 0
-            var blockDh = block?.contentH ?: 0
-            if (isWeb && block != null && block.width > 1 && scaleBasis > 0) {
-                val f = WebTemplateRenderer.webDrawFraction(state) * scaleBasis / block.width
-                blockDw = (block.contentW * f).roundToInt().coerceAtLeast(1)
-                blockDh = (block.contentH * f).roundToInt().coerceAtLeast(1)
-            }
+            val blockDw = block?.contentW ?: 0
+            val blockDh = block?.contentH ?: 0
             val hasRealBlock = block != null && hasTextFields && block.width > 1
             val blockLeftTop = if (hasRealBlock) {
                 WatermarkRenderer.positionBlock(
@@ -293,7 +263,6 @@ fun WatermarkOverlay(
                     gravityRollDeg = gravityRollDeg,
                 )
             }
-            // 文字全关或 Web 模板渲染中仍需要把屏幕方向传给独立图片。
             val imageFrame = imageBlock ?: ImageWatermark.BlockBox(0f, 0f, 0f, 0f, rotationDeg, gravityRollDeg)
             // 拖动主水印期间 / 松手后的图片**冻结绝对几何**（用户 2026-12-08：「主水印拖动时单独动」）。
             // 非空时图片层直接按这里的画布绝对几何渲染，完全不看块与字段偏移 →
@@ -431,7 +400,6 @@ fun WatermarkOverlay(
                     )
                 }
             } else if (block != null && hasTextFields && blockLeftTop != null) {
-            // 网页位图按固定宽渲染，这里缩放到画面宽 × webScale 显示（与成片一致）；
             // 定位一律按内容区（带阴影外沿的布局外沿不参与钳位，v249）。
             // v0.6.63：dw/dh/left/top 已在上面为图片层算好，这里直接复用（同源几何）
             val dw = blockDw
@@ -607,10 +575,9 @@ fun WatermarkOverlay(
                             (top - block.offsetY).roundToInt(),
                         )
                     }
-                    // 原生按位图自然尺寸（阴影外沿在位图内）；网页按缩放后尺寸显示
                     .requiredSize(
-                        with(density) { (if (isWeb) dw else block.width).toDp() },
-                        with(density) { (if (isWeb) dh else block.height).toDp() },
+                        with(density) { block.width.toDp() },
+                        with(density) { block.height.toDp() },
                     )
                     .graphicsLayer {
                         rotationZ = rotationDeg

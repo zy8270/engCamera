@@ -198,26 +198,23 @@ internal object PhotoFooter {
         val basis = minOf(w, h)
         val gap = (basis * .018f).roundToInt().coerceAtLeast(1).toFloat()
         val hasText = state.fields.any { it.enabled && it.type.isText }
-        val source = if (hasText && photo != null) WatermarkRenderer.resolveForOutput(state, values, basis) else state
-        val web = hasText && WatermarkRenderer.webCacheKey(source, values, basis) != null
         val block = if (!hasText) null else WatermarkRenderer.render(
-            source, basis, values, if (WatermarkRenderer.isFullWidthBar(source)) w else null,
+            state, basis, values, if (WatermarkRenderer.isFullWidthBar(state)) w else null,
         )
         var glass: Bitmap? = null
         try {
             val text = block?.takeIf { it.width > 1 && it.contentW > 0 && it.contentH > 0 }?.let { b ->
-                val bw = if (web) WebTemplateRenderer.webDrawFraction(source) * basis else b.contentW.toFloat()
-                val bh = if (web) b.height * bw / b.width else b.contentH.toFloat()
+                val bw = b.contentW.toFloat()
+                val bh = b.contentH.toFloat()
                 val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-                    alpha = source.style.overallOpacity.coerceIn(10, 100) * 255 / 100
+                    alpha = state.style.overallOpacity.coerceIn(10, 100) * 255 / 100
                 }
-                if (source.style.layout == "LIQUID_GLASS") {
-                    glass = WatermarkRenderer.renderGlassCard(source, basis, b.contentW, b.contentH, null, placeholder = true)
+                if (state.style.layout == "LIQUID_GLASS") {
+                    glass = WatermarkRenderer.renderGlassCard(state, basis, b.contentW, b.contentH, null, placeholder = true)
                 }
                 Part(bw, bh) { c ->
                     glass?.let { c.drawBitmap(it, 0f, 0f, paint) }
-                    if (web) c.drawBitmap(b.bitmap, null, RectF(0f, 0f, bw, bh), paint)
-                    else c.drawBitmap(b.bitmap, -b.offsetX.toFloat(), -b.offsetY.toFloat(), paint)
+                    c.drawBitmap(b.bitmap, -b.offsetX.toFloat(), -b.offsetY.toFloat(), paint)
                 }
             }
             val manual = state.antiFakeCode.trim().takeIf { it.length == AntiCounterfeit.LENGTH }
@@ -252,7 +249,7 @@ internal object PhotoFooter {
             return result
         } finally {
             glass?.recycle()
-            if (!web) block?.bitmap?.recycle()
+            block?.bitmap?.recycle()
         }
     }
 }

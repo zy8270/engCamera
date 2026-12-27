@@ -20,11 +20,9 @@ import com.engcamera.data.DynamicValues
 import com.engcamera.data.FieldType
 import com.engcamera.data.NavigationStamp
 import com.engcamera.data.navigationStamp
-import com.engcamera.data.TemplateBackend
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.WatermarkState
 import com.engcamera.data.WatermarkStyle
-import com.engcamera.data.WatermarkTemplates
 import com.engcamera.data.locationText
 import com.engcamera.data.locationLines
 import com.engcamera.i18n.I18n
@@ -41,7 +39,6 @@ private const val DEFAULT_PATROL_TITLE = "执勤巡逻"
 /**
  * 水印渲染引擎：预览浮层与成片烧录共用同一套布局规则，
  * 字号、宽度均按画面宽度比例计算（对应计划书 5.2）。
- * 0.6.0 起按模板分发：原生模板各布局直接绘制；网页模板经 WebTemplateRenderer 缓存出图。
  */
 object WatermarkRenderer {
 
@@ -76,8 +73,6 @@ object WatermarkRenderer {
     /**
      * 按目标画面宽度渲染整块水印。预览传预览区宽度，成片传照片宽度，
      * 同一份 state 会得到同比例的水印。
-     * 网页模板：同步只取缓存（未就绪返回 1px 占位），预览层负责 warmAsync 触发渲染；
-     * 烧录路径走 drawOnCanvas 内的 await（后台线程可阻塞）。
      * 液态玻璃模板：这里只出"纯文本块"（透明底）；玻璃卡由 LiquidGlassView（预览）
      * 或 renderGlassCard（成片/占位）单独渲染。
      */
@@ -87,28 +82,7 @@ object WatermarkRenderer {
         dynamic: DynamicValues,
         blockWidthOverride: Int? = null,
     ): Block {
-        val tpl = WatermarkTemplates.find(state.templateId)
-        if (tpl != null && tpl.backend == TemplateBackend.WEB && tpl.html != null) {
-            val key = WebTemplateRenderer.cacheKey(state, tpl, dynamic, canvasWidth)
-            val bmp = WebTemplateRenderer.current(key)
-                ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-            return Block(bmp)
-        }
         return renderNative(state, canvasWidth, dynamic, blockWidthOverride)
-    }
-
-    /** 网页模板当前是否已就绪（供预览层判断是否需要 warm） */
-    fun isWebReady(state: WatermarkState, dynamic: DynamicValues, canvasWidth: Int): Boolean {
-        val tpl = WatermarkTemplates.find(state.templateId) ?: return true
-        if (tpl.backend != TemplateBackend.WEB || tpl.html == null) return true
-        val key = WebTemplateRenderer.cacheKey(state, tpl, dynamic, canvasWidth)
-        return WebTemplateRenderer.current(key) != null
-    }
-
-    fun webCacheKey(state: WatermarkState, dynamic: DynamicValues, canvasWidth: Int): String? {
-        val tpl = WatermarkTemplates.find(state.templateId) ?: return null
-        if (tpl.backend != TemplateBackend.WEB || tpl.html == null) return null
-        return WebTemplateRenderer.cacheKey(state, tpl, dynamic, canvasWidth)
     }
 
     // ================= 原生布局 =================
@@ -137,6 +111,7 @@ object WatermarkRenderer {
             "TODAY_CLOCK" -> renderTodayClock(s, canvasWidth, dynamic)
             "TODAY_CLOCK1" -> renderTodayClock1(s, canvasWidth, dynamic)
             "TODAY_CLOCK2" -> renderTodayClock2(s, canvasWidth, dynamic)
+            "WATER_CLOCK" -> renderWaterClock(s, canvasWidth, dynamic)
             "TODAY_CLOCK3" -> renderTodayClock3(s, canvasWidth, dynamic)
             "MARK_CARD" -> renderMarkCard(s, canvasWidth, dynamic, lightBody = false)
             "MARK_CARD_LIGHT" -> renderMarkCard(s, canvasWidth, dynamic, lightBody = true)
@@ -1601,6 +1576,114 @@ object WatermarkRenderer {
         return Block(bitmap)
     }
 
+    /** 水印-打卡。卡片和文字按参考图宽 1800px 等比缩放。 */
+    private fun renderWaterClock(state: WatermarkState, canvasWidth: Int, dynamic: DynamicValues): Block {
+        val style = state.style
+        val w = canvasWidth.coerceAtLeast(1).toFloat()
+        val unit = w / 1800f
+        val cap = (w * style.wrapWidthRatio.coerceIn(.5f, .94f)).roundToInt().coerceAtLeast(1)
+        val fields = state.fields.filter { it.enabled }
+        val time = fields.firstOrNull { it.type == FieldType.DATETIME }
+        val parts = time?.let { parseTimeParts(it.value.ifBlank { dynamic.time }) }
+        fun paint(size: Float, face: Typeface) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = size * unit
+            typeface = face
+            color = style.bodyTextColor.toInt()
+            textShadow(w)
+        }
+
+        val rows = mutableListOf<StaticLayout>()
+        fun row(field: WatermarkField, text: String, size: Float, coordinate: Boolean = false) {
+            if (text.isBlank()) return
+            val base = paint(size, TemplateFonts.body).apply { textScaleX = .94f }
+            val p = FieldHighlight.paint(base, field, style, w, text)
+            rows += newLayout(text, if (coordinate) fitCoordinate(text, p, cap) else p,
+                cap, Layout.Alignment.ALIGN_NORMAL, lineSpacingExtra = 5f * unit)
+        }
+
+        if (time != null) {
+            val date = if (parts == null) time.value.ifBlank { dynamic.time } else {
+                val day = if (I18n.isZh()) parts.weekday.replace("星期日", "星期天") else I18n.t(parts.weekday)
+                parts.dateDash.replace('-', '.') + "  " + day
+            }
+            row(time, date, 61f)
+        }
+        for (field in fields) {
+            if (field.type == FieldType.DATETIME || field.type == FieldType.VERIFY) continue
+            for (line in field.bodyLines(dynamic, style)) row(field, line.value, 61f, line.coordinate)
+        }
+        val verify = fields.firstOrNull { it.type == FieldType.VERIFY }?.let {
+            newLayout(it.value.ifBlank { com.engcamera.data.TemplatePresets.WATER_CLOCK_VERIFY },
+                paint(54f, Typeface.SERIF), (cap - 86 * unit).roundToInt().coerceAtLeast(1))
+        }
+        val pad = (12 * unit).roundToInt()
+        val header = if (parts == null) 0f else 350 * unit
+        val gap = 8 * unit
+        fun widthOf(layout: StaticLayout) = (0 until layout.lineCount).maxOf { layout.getLineWidth(it) }
+        val width = maxOf(if (parts == null) 0f else 422 * unit,
+            rows.maxOfOrNull(::widthOf) ?: 0f, verify?.let { widthOf(it) + 86 * unit } ?: 0f)
+        // 用首行可见字形的中心对齐印章，换行和字体回退都不改变对齐方式。
+        val bounds = android.graphics.Rect()
+        val textCenter = verify?.let {
+            val first = it.text.subSequence(0, it.getLineEnd(0)).toString().trim().ifEmpty { "证" }
+            it.paint.getTextBounds(first, 0, first.length, bounds)
+            it.getLineBaseline(0) + bounds.exactCenterY()
+        } ?: 0f
+        val cy = max(37 * unit, textCenter)
+        val textTop = cy - textCenter
+        val height = header + rows.sumOf { it.height } + gap * rows.size +
+            (verify?.let { 31 * unit + max(it.height + textTop, cy + 37 * unit) } ?: 0f)
+        val bitmap = Bitmap.createBitmap((width.roundToInt() + 2 * pad).coerceAtLeast(1),
+            (height.roundToInt() + 2 * pad).coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.translate(pad.toFloat(), pad.toFloat())
+        if (parts != null) {
+            canvas.save()
+            canvas.scale(unit, unit)
+            val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = -1 }
+            val card = RectF(0f, 0f, 422f, 320f)
+            canvas.drawRoundRect(card, 25f, 25f, ink)
+            canvas.save()
+            canvas.clipRect(0f, 0f, 422f, 142f)
+            ink.color = style.accentColor.toInt()
+            canvas.drawRoundRect(card, 25f, 25f, ink)
+            canvas.restore()
+            ink.textAlign = Paint.Align.CENTER
+            ink.color = -1
+            ink.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            ink.textSize = 80f
+            ink.letterSpacing = .07f
+            canvas.drawText("打卡记录", 210f, 101f, ink)
+            ink.color = 0xFF1B375E.toInt()
+            ink.typeface = TemplateFonts.clock
+            ink.textSize = 132f
+            ink.letterSpacing = 0f
+            ink.textScaleX = 326f / ink.measureText(parts.hm)
+            canvas.drawText(parts.hm, 200f, 275f, ink)
+            canvas.restore()
+            canvas.translate(0f, header)
+        }
+        for (layout in rows) {
+            layout.draw(canvas)
+            canvas.translate(0f, layout.height + gap)
+        }
+        if (verify != null) {
+            canvas.translate(0f, 31 * unit)
+            val seal = paint(38f, Typeface.SERIF).apply {
+                this.style = Paint.Style.STROKE
+                strokeWidth = 2 * unit
+            }
+            canvas.drawCircle(37 * unit, cy, 34 * unit, seal)
+            canvas.drawCircle(37 * unit, cy, 30 * unit, seal)
+            seal.style = Paint.Style.FILL
+            seal.getTextBounds("证", 0, 1, bounds)
+            canvas.drawText("证", 37 * unit - bounds.exactCenterX(), cy - bounds.exactCenterY(), seal)
+            canvas.translate(86 * unit, textTop)
+            verify.draw(canvas)
+        }
+        return Block(bitmap, pad, pad)
+    }
+
     /** 今日-打卡3。以参考照片宽 1260px 为基准，时分分列在画面中轴两边。 */
     private fun renderTodayClock3(state: WatermarkState, canvasWidth: Int, dynamic: DynamicValues): Block {
         val style = state.style
@@ -2073,8 +2156,7 @@ object WatermarkRenderer {
 
         // ---- 文案 ----
         // 黄块标题=副标题字段（v0.6.51，用户需求 2026-12-01）：留空回落默认文案「执勤巡逻」；
-        // 字段关闭只隐藏文字，色块/下划线/箭头带保留（标题块是模板固有设计，与网页模板
-        // data-f 只标文字的约定一致）。右侧「工作记录」是标题字段（PROJECT_NAME）
+        // 字段关闭只隐藏文字，色块/下划线/箭头带保留（标题块是模板固有设计）。右侧「工作记录」是标题字段（PROJECT_NAME）
         val subtitleField = state.fields.firstOrNull { it.type == FieldType.SUBTITLE }
         var titleText = subtitleField?.takeIf { it.enabled }
             ?.let { displayText(it, dynamic, style).ifBlank { DEFAULT_PATROL_TITLE } }
@@ -2236,7 +2318,7 @@ object WatermarkRenderer {
             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style.bodyBgColor.toInt() },
         )
         // 黄色标题块 + 贯通下划线（同色，参考图两处黄色完全一致）。
-        // 标题块属模板固有设计（与网页模板 data-f 只标文字同理）：副标题字段关掉只隐藏文字，
+        // 标题块属模板固有设计：副标题字段关掉只隐藏文字，
         // 色块/下划线保留，版面骨架不变
         canvas.drawRect(boxL, boxT, boxR, boxB, Paint().apply { color = yellow })
         canvas.drawRect(boxL, ulT, ulR, boxB, Paint().apply { color = yellow })
@@ -2944,7 +3026,6 @@ object WatermarkRenderer {
 
     /**
      * 把水印画进成片（含旋转），与预览规则一致。
-     * 网页模板：本函数运行在烧录线程（后台），可阻塞等待 WebView 渲染完成（超时回退经典布局）。
      * backdrop：液态玻璃模板的实时采样背景（成片=照片本身/标注图本身），其他模板忽略。
      *
      * @param rotationDeg 水印旋转角（预览/屏幕坐标系）
@@ -2976,39 +3057,34 @@ object WatermarkRenderer {
         com.engcamera.util.FullScreenWatermarkRenderer.drawOnCanvas(
             canvas, canvasW, canvasH, fullScreenWatermark,
         )
-        // 只有图像或二维码时不启动 WebView，也不让自带固定文案的模板补画文字。
         val hasText = state.fields.any { it.enabled && it.type.isText }
-        val renderState = if (hasText) resolveForOutput(state, dynamic, minOf(canvasW, canvasH)) else state
-        val isWeb = hasText && WatermarkTemplates.find(renderState.templateId)?.let {
-            it.backend == TemplateBackend.WEB && it.html != null
-        } == true
         val e = ((frameRotationDeg % 360) + 360) % 360
         val rad = Math.toRadians(e.toDouble())
         val cos = kotlin.math.cos(rad).toFloat()
         val sin = kotlin.math.sin(rad).toFloat()
         // 锚点：重力参照系=成片显示系，直接使用；屏幕参照系按 frameRotation 旋进成片系。
         // 水印块旋转角仍需 +e（重力跟随开启时 rotationDeg=roll，roll+e≡0，成片里文字摆正）
-        val vx = renderState.anchorX - 0.5f
-        val vy = renderState.anchorY - 0.5f
-        val ax = if (gravityAnchor) renderState.anchorX else 0.5f + (vx * cos - vy * sin)
-        val ay = if (gravityAnchor) renderState.anchorY else 0.5f + (vx * sin + vy * cos)
+        val vx = state.anchorX - 0.5f
+        val vy = state.anchorY - 0.5f
+        val ax = if (gravityAnchor) state.anchorX else 0.5f + (vx * cos - vy * sin)
+        val ay = if (gravityAnchor) state.anchorY else 0.5f + (vx * sin + vy * cos)
         val rot = rotationDeg + e
         // 缩放基准取短边：预览恒为竖向 3:4（宽=短边），横拍成片显示为横向（宽=长边）。
         // 若按长边缩放，横屏水印会比预览大 4/3 倍；短边在两种方向下都对应预览宽度维度。
         val basis = minOf(canvasW, canvasH)
         // 水印整体透明度（v0.6.17）：块位图绘制时统一乘 alpha（防伪码条不跟随，恒清晰）
-        val blockAlpha = (renderState.style.overallOpacity.coerceIn(10, 100) * 255 / 100)
+        val blockAlpha = (state.style.overallOpacity.coerceIn(10, 100) * 255 / 100)
         // 渐变底栏拉满模式：块宽覆盖成片（按当前旋转后的长轴方向）整边，定位不做安全边距
-        val fullBar = isFullWidthBar(renderState)
+        val fullBar = isFullWidthBar(state)
         // 液态玻璃：render 只出纯文本块，玻璃卡在定位后单独叠加（采样成片画面）
-        val isLiquid = renderState.style.layout == "LIQUID_GLASS"
+        val isLiquid = state.style.layout == "LIQUID_GLASS"
         val block = if (!hasText) {
             null
         } else if (fullBar) {
             val vertical = ((rot.roundToInt() % 180 + 180) % 180) == 90
-            render(renderState, basis, dynamic, blockWidthOverride = if (vertical) canvasH else canvasW)
+            render(state, basis, dynamic, blockWidthOverride = if (vertical) canvasH else canvasW)
         } else {
-            render(renderState, basis, dynamic)
+            render(state, basis, dynamic)
         }
         val imageRoll = if (gravityAnchor) 0f else e.toFloat()
         if (block == null || block.width <= 1) {
@@ -3020,22 +3096,11 @@ object WatermarkRenderer {
             drawFrameMarks(canvas, canvasW, canvasH, state, antiFakeCode, state.navigationStamp(dynamic))
             return
         }
-        // 网页位图按固定宽渲染（WebTemplateRenderer.RENDER_WIDTH），绘制时缩放到
-        // 画面宽 × webScale 比例——预览与成片占比一致（native 位图 1:1 绘制）
-        val webScaled = isWeb
-        val drawW: Float
-        val drawH: Float
-        if (webScaled) {
-            drawW = WebTemplateRenderer.webDrawFraction(renderState) * basis
-            drawH = block.height * drawW / block.width
-        } else {
-            // 定位按内容区（带阴影外沿的布局外沿不参与钳位，v249）
-            drawW = block.contentW.toFloat()
-            drawH = block.contentH.toFloat()
-        }
+        val drawW = block.contentW.toFloat()
+        val drawH = block.contentH.toFloat()
         val (left, top) = positionBlock(
             canvasW, canvasH, drawW.roundToInt(), drawH.roundToInt(), ax, ay, rot, edgeToEdge = fullBar,
-            extraBottomMarginPx = -bottomMarginAllowance(renderState, canvasW),
+            extraBottomMarginPx = -bottomMarginAllowance(state, canvasW),
         )
         // 图片水印（**以水印块为母体**，用户 2026-12-08 定版）：偏移量存在块坐标系里，
         // 按块旋转角 rot 在物理像素空间旋转 —— 横过来/倒过来，图片与块的相对位置逐像素不变。
@@ -3057,8 +3122,8 @@ object WatermarkRenderer {
             } else {
                 null
             }
-            if (glassFrame != null || renderState.style.glassTintAlpha > 0f) {
-                val glass = renderGlassCard(renderState, basis, drawW.roundToInt(), drawH.roundToInt(), glassFrame)
+            if (glassFrame != null || state.style.glassTintAlpha > 0f) {
+                val glass = renderGlassCard(state, basis, drawW.roundToInt(), drawH.roundToInt(), glassFrame)
                 canvas.save()
                 canvas.rotate(rot, left + drawW / 2f, top + drawH / 2f)
                 canvas.drawBitmap(
@@ -3071,37 +3136,18 @@ object WatermarkRenderer {
         }
         canvas.save()
         canvas.rotate(rot, left + drawW / 2f, top + drawH / 2f)
-        if (webScaled) {
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = blockAlpha }
-            canvas.drawBitmap(block.bitmap, null, RectF(left, top, left + drawW, top + drawH), paint)
-        } else {
-            // 位图整体（含阴影外沿）回退内容区左上角绘制：left/top 是内容区的定位点
-            canvas.drawBitmap(
-                block.bitmap, left - block.offsetX, top - block.offsetY,
-                Paint().apply { alpha = blockAlpha },
-            )
-        }
+        // 位图整体（含阴影外沿）回退内容区左上角绘制：left/top 是内容区的定位点
+        canvas.drawBitmap(
+            block.bitmap, left - block.offsetX, top - block.offsetY,
+            Paint().apply { alpha = blockAlpha },
+        )
         canvas.restore()
-        // 网页模板的位图归 WebTemplateRenderer 缓存所有，不能回收
-        if (!isWeb) block.bitmap.recycle()
+        block.bitmap.recycle()
         // 图片水印：字段列表最上面那张画在核心水印**之上**（用户拍板：
         // 只有拉到所有字段最上方才能压住核心水印）。几何同 below 那一层（块为母体）
         ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, imageBlock, above = true)
         // 防伪码/品牌角标最后画：水印块拖到右下角时它们仍在最上层可见
         drawFrameMarks(canvas, canvasW, canvasH, state, antiFakeCode, state.navigationStamp(dynamic))
-    }
-
-    /** 正常叠加和照片底栏都使用同一套网页渲染、等待和超时回退逻辑。仅在工作线程调用。 */
-    internal fun resolveForOutput(state: WatermarkState, dynamic: DynamicValues, basis: Int): WatermarkState {
-        val tpl = WatermarkTemplates.find(state.templateId) ?: return state
-        if (tpl.backend != TemplateBackend.WEB || tpl.html == null) return state
-        val key = WebTemplateRenderer.cacheKey(state, tpl, dynamic, basis)
-        if (WebTemplateRenderer.current(key) == null) {
-            WebTemplateRenderer.warmBlocking(key, tpl, state, dynamic, basis)
-        }
-        if (WebTemplateRenderer.await(key) != null) return state
-        // 网页渲染超时，沿用普通成片的经典布局回退。
-        return state.copy(templateId = "classic", style = state.style.copy(layout = "CLASSIC"))
     }
 
     /** 取景器、确认页和成片共用。只有选中右下格时才需避开品牌/防伪码。 */

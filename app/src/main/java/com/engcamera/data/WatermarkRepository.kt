@@ -20,6 +20,11 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** 全 app 共享的 DataStore（LocationSource 缓存也用它，避免多实例冲突） */
 internal val Context.appDataStore by preferencesDataStore(name = "eng_camera")
@@ -50,7 +55,8 @@ class WatermarkRepository(private val context: Context) {
     private val backMirrorKey = booleanPreferencesKey("back_mirror")
     private val themeModeKey = stringPreferencesKey("theme_mode")
     private val templatesKey = stringPreferencesKey("templates_v1") // 用户导入的水印模板
-    private val templateOrderKey = stringPreferencesKey("template_order_v1")
+    private val legacyTemplateOrderKey = stringPreferencesKey("template_order_v1")
+    private val templateOrderKey = stringPreferencesKey("template_order_v2")
     private val deletableMigratedKey = booleanPreferencesKey("deletable_migrated_v1")
     /** v0.6.68：图片水印位置从「相对水印块」改为「画面绝对坐标」的一次性迁移 */
     private val imageAbsPosMigratedKey = booleanPreferencesKey("image_abs_pos_migrated_v1")
@@ -304,13 +310,9 @@ class WatermarkRepository(private val context: Context) {
                                         ensureCountField(
                                             ensureWeatherField(
                                                 migrateWidth(
-                                                    migrateWebScale(
-                                                        migrateWebOpacity(
-                                                            migrateShadowAlpha(
-                                                                migrateLiquidGlass(
-                                                                    migrateAddressOrder(migrateFieldOrder(migrateTitleBg(migrateAccentTitle(migrateDefaultTitle(it))))),
-                                                                ),
-                                                            ),
+                                                    migrateShadowAlpha(
+                                                        migrateLiquidGlass(
+                                                            migrateAddressOrder(migrateFieldOrder(migrateTitleBg(migrateAccentTitle(migrateDefaultTitle(it))))),
                                                         ),
                                                     ),
                                                 ),
@@ -419,12 +421,8 @@ class WatermarkRepository(private val context: Context) {
                                             ensureVerifyField(
                                                 ensureSubtitleField(
                                                     migrateFieldOrder(
-                                                        migrateWebScale(
-                                                            migrateWebOpacity(
-                                                                migrateShadowAlpha(
-                                                                    migrateLiquidGlass(migrateAddressOrder(migrateTitleBg(migrateAccentTitle(migrateDefaultTitle(p.state))))),
-                                                                ),
-                                                            ),
+                                                        migrateShadowAlpha(
+                                                            migrateLiquidGlass(migrateAddressOrder(migrateTitleBg(migrateAccentTitle(migrateDefaultTitle(p.state))))),
                                                         ),
                                                     ),
                                                 ),
@@ -456,12 +454,23 @@ class WatermarkRepository(private val context: Context) {
             // 模板本体仍用原格式，顺序单独读取。升级旧版时沿用原先的内置及导入顺序。
             val templatePrefs = context.appDataStore.data.first()
             val imported = templatePrefs[templatesKey]?.let { raw ->
-                runCatching { json.decodeFromString<List<WatermarkTemplate>>(raw) }.getOrNull()
+                runCatching { json.parseToJsonElement(raw).jsonArray }.getOrNull()?.mapNotNull { item ->
+                    runCatching {
+                        if (item.jsonObject.isLegacyHtml()) null
+                        else json.decodeFromJsonElement(WatermarkTemplate.serializer(), item)
+                    }.getOrNull()
+                }
             }.orEmpty()
-            val savedOrder = templatePrefs[templateOrderKey]?.let { raw ->
-                runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
-            }.orEmpty()
+            fun decodeOrder(raw: String) = runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
+            val savedOrder = templatePrefs[templateOrderKey]?.let(::decodeOrder)
+                ?: legacyTemplateOrder(templatePrefs[legacyTemplateOrderKey]?.let(::decodeOrder).orEmpty())
             _orderedTemplates.value = templatesInSavedOrder(TemplatePresets.all + imported, savedOrder)
+            // 退役模板仅换布局，保留工程字段和拍摄设置。
+            val availableIds = _orderedTemplates.value.mapTo(mutableSetOf()) { it.id }
+            _state.value = _state.value.withAvailableTemplate(availableIds)
+            _projects.value = _projects.value.copy(projects = _projects.value.projects.map {
+                it.copy(state = it.state.withAvailableTemplate(availableIds))
+            })
             WatermarkTemplates.resolver = { id -> _orderedTemplates.value.firstOrNull { it.id == id } }
             // 一次性迁移：deletable 标志（旧数据按类型规则：仅 NOTE/CUSTOM 可删），覆盖所有工程槽位
             if (context.appDataStore.data.first()[deletableMigratedKey] != true) {
@@ -609,8 +618,6 @@ class WatermarkRepository(private val context: Context) {
             s
         }
 
-    /** 存量数据迁移：网页模板整体缩放默认 0.8 → 1.5（用户拍板 2026-10-14，默认太小）。
-     *  仅恰好等于旧默认值时替换，用户手动调过的不动；替换后特征消失，幂等。 */
     /** 存量迁移：阴影透明度默认改 100%（用户拍板 2026-10-16）——恰好=旧默认 0.71 才替换，幂等 */
     private fun migrateShadowAlpha(s: WatermarkState): WatermarkState =
         if (s.style.shadowAlpha == 0.71f) {
@@ -619,26 +626,9 @@ class WatermarkRepository(private val context: Context) {
             s
         }
 
-    private fun migrateWebScale(s: WatermarkState): WatermarkState =
-        if (s.style.webScale == 0.8f) {
-            s.copy(style = s.style.copy(webScale = 1.5f))
-        } else {
-            s
-        }
-
-    /** 存量数据迁移：网页面板不透明度独立化（v156）——旧版网页 {BG_A} 用原生 bgOpacity，
-     *  迁到 webBgOpacity 保视觉不变。仅网页后端模板（内置 id 或 u_ 导入）且 webBgOpacity
-     *  仍是新字段默认值（从未用新键调过）时执行一次；替换后特征消失，幂等。 */
-    private fun migrateWebOpacity(s: WatermarkState): WatermarkState {
-        val isWeb = TemplatePresets.find(s.templateId)?.backend == TemplateBackend.WEB ||
-            s.templateId.startsWith("u_")
-        if (!isWeb || s.style.webBgOpacity != 85) return s
-        return s.copy(style = s.style.copy(webBgOpacity = s.style.bgOpacity.coerceIn(0, 100)))
-    }
-
     /** 存量数据迁移：液态玻璃参数体系切换到 AndroidLiquidGlassView 库（v158）——
      *  v156/157 的旧比例参数（glassCornerRadius<1）回库默认值；v159 圆角默认 40→15；
-     *  旧 web 模板"玻璃拟态"（glass）已下架，切到液态玻璃（底部居中锚点）。
+     *  旧模板"玻璃拟态"（glass）已下架，切到液态玻璃（底部居中锚点）。
      *  替换后特征消失，幂等。 */
     private fun migrateLiquidGlass(s: WatermarkState): WatermarkState {
         var st = s
@@ -1117,8 +1107,7 @@ class WatermarkRepository(private val context: Context) {
     }
 
     /**
-     * 导出当前模板为文本（剪贴板/文件共用）：原生=JSON（含布局/样式/字段/选项全部数据），
-     * 网页=HTML 源。返回 (建议文件名, 文本)；无当前模板返回 null。
+     * 导出当前模板为文本（剪贴板/文件共用）：JSON（含布局/样式/字段/选项全部数据）。
      */
     fun exportTemplateText(): Pair<String, String>? {
         val tpl = WatermarkTemplates.find(_state.value.templateId) ?: return null
@@ -1126,8 +1115,6 @@ class WatermarkRepository(private val context: Context) {
         // 另一台设备导入后还原为导出时的样子
         val export = TemplateExport(
             name = tpl.name,
-            backend = tpl.backend,
-            html = tpl.html,
             options = tpl.options,
             state = _state.value,
         )
@@ -1152,7 +1139,7 @@ class WatermarkRepository(private val context: Context) {
 
     private fun persistTemplates(orderOnly: Boolean = false) {
         scope.launch {
-            // 进入串行写入后再读最新值。拖动只写 ID，不重复序列化 HTML 和模板快照。
+            // 进入串行写入后再读最新值。拖动只写 ID，不重复序列化 模板快照。
             context.appDataStore.edit { prefs ->
                 val current = _orderedTemplates.value
                 prefs[templateOrderKey] = json.encodeToString(current.map { it.id })
@@ -1161,10 +1148,11 @@ class WatermarkRepository(private val context: Context) {
         }
     }
 
+    private fun JsonObject.isLegacyHtml() =
+        this["backend"]?.jsonPrimitive?.content == "WEB" || (this["html"] ?: JsonNull) != JsonNull
+
     /**
-     * 导入模板文本，自动识别两种格式：
-     * - JSON（原生模板，exportTemplateText 导出的）
-     * - 网页 HTML（占位符契约见 TemplateHtml）
+     * 导入 JSON 模板。
      * @return 成功返回模板名，失败返回 null
      */
     fun importTemplateText(text: String, fallbackName: String): String? {
@@ -1172,6 +1160,7 @@ class WatermarkRepository(private val context: Context) {
         if (trimmed.isEmpty()) return null
         // ① 全量导出（v102+：TemplateExport JSON，含字段值/样式/位置）
         if (trimmed.startsWith("{")) {
+            if (runCatching { json.parseToJsonElement(trimmed).jsonObject.isLegacyHtml() }.getOrDefault(true)) return null
             val export = runCatching { json.decodeFromString(TemplateExport.serializer(), trimmed) }
                 .getOrNull()
             if (export != null && export.state.fields.isNotEmpty()) {
@@ -1180,8 +1169,6 @@ class WatermarkRepository(private val context: Context) {
                     WatermarkTemplate(
                         id = id,
                         name = export.name.ifBlank { fallbackName },
-                        backend = export.backend,
-                        html = export.html,
                         options = export.options,
                         snapshot = export.state.copy(templateId = id),
                         builtIn = false,
@@ -1217,25 +1204,7 @@ class WatermarkRepository(private val context: Context) {
                 return tpl.name.ifBlank { fallbackName }
             }
         }
-        // 网页 HTML 模板
-        val parsed = com.engcamera.watermark.TemplateHtml.parseImport(trimmed, fallbackName) ?: return null
-        val (name, defs) = parsed
-        addUserTemplate(
-            WatermarkTemplate(
-                id = "u_${System.currentTimeMillis()}",
-                name = name,
-                backend = TemplateBackend.WEB,
-                html = trimmed,
-                fields = defs,
-                options = listOf(
-                    TemplateOptionDef("webScale", "整体缩放", "slider", 0.5f, 3f),
-                    TemplateOptionDef("webBgOpacity", "面板不透明度", "slider", 10f, 100f),
-                    TemplateOptionDef("accentColor", "强调色", "color"),
-                ),
-                builtIn = false,
-            ),
-        )
-        return name
+        return null
     }
 
     /** 删除用户导入的模板；当前工程正在用它则先切回经典 */

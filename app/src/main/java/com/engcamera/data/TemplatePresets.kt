@@ -2,10 +2,9 @@ package com.engcamera.data
 
 /**
  * 内置水印模板库。
- * 原生 15 款：WatermarkRenderer 按 style.layout 绘制，拍照零额外开销；
- * 网页 2 款：完整 HTML/CSS，WebView 离线渲染成位图（导入的用户模板同机制）。
  */
 object TemplatePresets {
+    const val WATER_CLOCK_VERIFY = "水印相机已确保时间不可篡改"
 
     private val stdFields = listOf(
         TemplateFieldDef(FieldType.PROJECT_NAME, "工程名称", isTitle = true, defaultValue = "工程施工记录"),
@@ -19,40 +18,6 @@ object TemplatePresets {
 
     private fun style(layout: String, build: WatermarkStyle.() -> WatermarkStyle = { this }): WatermarkStyle =
         build(WatermarkStyle(layout = layout))
-
-    // ---------- 网页模板源（须先于 all 声明） ----------
-    // 契约见 TemplateHtml：data-f="TYPE" 行级开关（字段关闭整行移除）、
-    // data-extra 额外字段注入点、{BG_A}/{ACCENT} 样式注入。
-    // 场记条标题背景属模板固有设计：data-f 只标在文字 span 上，关标题仅隐藏文字。
-
-    private val FILM_HTML = """
-        <div data-name="胶片场记" style="font-family:'monospace',monospace;background:rgba(8,8,10,{BG_A});border:1px solid #e8e8e8;border-radius:8px;overflow:hidden;max-width:430px">
-          <div style="background:repeating-linear-gradient(45deg,#141414 0 12px,#e8e8e8 12px 24px);padding:5px 12px">
-            <span style="background:#fff;color:#111;font-weight:700;padding:1px 8px;border-radius:3px">SCENE</span>
-            <span data-f="PROJECT_NAME" style="color:#fff;font-weight:700;margin-left:6px;text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 6px rgba(0,0,0,.6)">{{PROJECT_NAME}}</span>
-          </div>
-          <div style="padding:9px 14px;color:#f2f2f2;font-size:13px;line-height:1.75">
-            <div data-f="NOTE">NOTE · {{NOTE}}</div>
-            <div data-f="DATETIME">TAKE · {{DATETIME}}</div>
-            <div data-f="LOCATION">LOC · {{LOCATION}}</div>
-            <div data-f="WEATHER">WX &nbsp;· {{WEATHER}}</div>
-            <div data-extra></div>
-          </div>
-        </div>
-    """.trimIndent()
-
-    private val MAGAZINE_HTML = """
-        <div data-name="杂志卡片" style="max-width:440px;background:linear-gradient(135deg,#101418 0%,#1d2530 100%);border-left:3px solid {ACCENT};border-radius:6px;padding:11px 16px;font-family:'serif',serif">
-          <div data-f="PROJECT_NAME" style="font-size:17px;font-weight:700;color:#f5efe4;letter-spacing:2px">{{PROJECT_NAME}}</div>
-          <div style="margin-top:6px;color:#cfd6df;font-size:12.5px;line-height:1.95">
-            <div data-f="NOTE" style="border-bottom:1px dotted rgba(255,255,255,.28);padding:2px 0">备注 · {{NOTE}}</div>
-            <div data-f="DATETIME" style="border-bottom:1px dotted rgba(255,255,255,.28);padding:2px 0">时间 · {{DATETIME}}</div>
-            <div data-f="LOCATION" style="border-bottom:1px dotted rgba(255,255,255,.28);padding:2px 0">地点 · {{LOCATION}}</div>
-            <div data-f="WEATHER" style="padding:2px 0">天气 · {{WEATHER}}</div>
-            <div data-extra></div>
-          </div>
-        </div>
-    """.trimIndent()
 
     val all: List<WatermarkTemplate> = listOf(
         // ---------- 原生 ----------
@@ -113,7 +78,7 @@ object TemplatePresets {
             ),
         ),
         // ---------- 原生·打卡/工程记录系列（2026-10-30 像素级仿参考图五款；2026-10-31 修订并
-        //            新增今日·打卡1。排序在经典蓝/液态玻璃之后，原有内置模板顺延，网页模板仍殿后） ----------
+        //            新增今日·打卡1。排序在经典蓝/液态玻璃之后，原有内置模板顺延） ----------
         WatermarkTemplate(
             id = "today_card",
             name = "今日·工程",
@@ -393,6 +358,25 @@ object TemplatePresets {
             ),
         ),
         WatermarkTemplate(
+            id = "water_clock",
+            name = "水印-打卡",
+            style = style("WATER_CLOCK") {
+                copy(accentColor = 0xFF19B3EA, bodyTextColor = 0xFFFFFFFF, addressDotSep = true)
+            },
+            fields = listOf(
+                TemplateFieldDef(FieldType.DATETIME, "时间"),
+                TemplateFieldDef(FieldType.LOCATION, "地点"),
+                TemplateFieldDef(FieldType.VERIFY, "验证文字", defaultValue = WATER_CLOCK_VERIFY),
+            ),
+            anchorX = 0f,
+            anchorY = 1f,
+            options = listOf(
+                TemplateOptionDef("accentColor", "打卡配色", "color"),
+                TemplateOptionDef("bodyTextColor", "文字颜色", "color"),
+                TemplateOptionDef("wrapWidthRatio", "水印宽度", "slider", 0.5f, 1f),
+            ),
+        ),
+        WatermarkTemplate(
             id = "patrol",
             name = "巡逻",
             // 默认色=参考图解出色：蓝卡基色(16,43,242)@52%、标题块黄、文字白（v263 用户需求补选项）；
@@ -502,30 +486,6 @@ object TemplatePresets {
                 TemplateOptionDef("bodyTextColor", "文字颜色", "color"),
                 TemplateOptionDef("bodyBgColor", "背景颜色", "color"),
                 TemplateOptionDef("bgOpacity", "卡片不透明度", "slider", 40f, 100f),
-            ),
-        ),
-        // ---------- 网页（WebView 渲染） ----------
-        // 网页面板不透明度用独立的 webBgOpacity（v156：不再与原生模板的 bgOpacity 串值）
-        WatermarkTemplate(
-            id = "film",
-            name = "胶片场记",
-            backend = TemplateBackend.WEB,
-            html = FILM_HTML,
-            fields = stdFields,
-            options = listOf(
-                TemplateOptionDef("webScale", "整体缩放", "slider", 0.5f, 3f),
-                TemplateOptionDef("webBgOpacity", "面板不透明度", "slider", 30f, 100f),
-            ),
-        ),
-        WatermarkTemplate(
-            id = "magazine",
-            name = "杂志卡片",
-            backend = TemplateBackend.WEB,
-            html = MAGAZINE_HTML,
-            fields = stdFields,
-            options = listOf(
-                TemplateOptionDef("webScale", "整体缩放", "slider", 0.5f, 3f),
-                TemplateOptionDef("accentColor", "点缀色", "color"),
             ),
         ),
     )

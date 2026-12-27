@@ -92,7 +92,7 @@ internal fun defaultNavigationField() = WatermarkField(
 
 /**
  * 旧工程、导入模板和手动排序共用。二维码是一层独立的画面元素，紧跟位置，
- * 不改变其余字段的相对顺序。没有位置占位符的 HTML 模板仍可在列表末尾使用。
+ * 不改变其余字段的相对顺序。
  */
 internal fun WatermarkState.withNavigationField(): WatermarkState {
     val index = fields.indexOfFirst { it.type == FieldType.NAV_QR }

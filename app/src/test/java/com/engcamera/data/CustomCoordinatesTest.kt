@@ -3,7 +3,6 @@ package com.engcamera.data
 import com.engcamera.camera.PhotoConfirmation
 import com.engcamera.editor.CoordinateInput
 import com.engcamera.editor.flipCoordinateSign
-import com.engcamera.watermark.TemplateHtml
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
@@ -168,12 +167,7 @@ class CustomCoordinatesTest {
             val state = WatermarkState(fields = listOf(custom), templateId = tpl.id,
                 style = tpl.style.copy(showLatLng = true, coordinateStyle = opts))
             val row = requireNotNull(opts.format(point.latitude, point.longitude))
-            assertEquals(tpl.id, "广州\n$row", TemplateHtml.valueOf(FieldType.LOCATION, field.label, state, gps))
-            if (tpl.backend == TemplateBackend.WEB) {
-                val html = TemplateHtml.buildDocument(tpl, state, gps)!!
-                assertEquals(tpl.id, 2, html.split(row).size)
-                assertFalse(html.contains(requireNotNull(opts.format(23.1, 113.2))))
-            }
+            assertEquals(tpl.id, "广州\n$row", custom.locationText(gps, state.style))
         }
     }
 }

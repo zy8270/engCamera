@@ -276,8 +276,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
         repo.update(persist = false) { s ->
             val st = when (key) {
                 "bgOpacity" -> s.style.copy(bgOpacity = value.toInt().coerceIn(0, 100))
-                // 网页面板不透明度独立键（v156：与原生 bgOpacity 互不影响）
-                "webBgOpacity" -> s.style.copy(webBgOpacity = value.toInt().coerceIn(0, 100))
                 "cornerRatio" -> s.style.copy(cornerRatio = value)
                 // 上限 1.0：渐变底栏拉满整张照片宽度（其他模板滑杆最大 0.9）
                 "maxWidthRatio" -> s.style.copy(
@@ -287,7 +285,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
                 "recDotOffset" -> s.style.copy(recDotOffset = value)
                 "recGlow" -> s.style.copy(recGlow = value)
                 "borderWidth" -> s.style.copy(borderWidth = value)
-                "webScale" -> s.style.copy(webScale = value)
                 // 液态玻璃（AndroidLiquidGlassView 库参数）
                 "glassCornerRadius" -> s.style.copy(glassCornerRadius = value.coerceIn(0f, 50f)) // 占短边百分比 0~50
                 "glassRefractionHeight" -> s.style.copy(glassRefractionHeight = value.coerceIn(12f, 50f))

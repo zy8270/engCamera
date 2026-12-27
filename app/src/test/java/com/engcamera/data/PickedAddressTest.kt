@@ -1,6 +1,5 @@
 package com.engcamera.data
 
-import com.engcamera.watermark.TemplateHtml
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -14,8 +13,6 @@ class PickedAddressTest {
 
     private fun assertLocation(expected: String, field: WatermarkField, style: WatermarkStyle) {
         assertEquals(expected, field.locationText(gps, style))
-        val state = WatermarkState(fields = listOf(field), style = style)
-        assertEquals(expected, TemplateHtml.valueOf(FieldType.LOCATION, field.label, state, gps))
     }
 
     @Test fun hiddenSelectionDoesNotFallBackToLiveLocationOrFieldLabel() {

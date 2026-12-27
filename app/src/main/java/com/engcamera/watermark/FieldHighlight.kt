@@ -49,10 +49,10 @@ object FieldHighlight {
     /** 浅底深字模板：发光色要往深里取，白色发光在浅底上完全看不见 */
     private val LIGHT_LAYOUTS = setOf("TODAY_CARD", "MARK_CARD_LIGHT", "NOTE_CARD")
 
-    /** 原生布局白名单（网页模板走 HTML，首批不支持） */
+    /** 原生布局白名单 */
     private val SUPPORTED_LAYOUTS = setOf(
         "CLASSIC", "MINIMAL", "BORDER_CARD", "SINGLE_LINE", "GRADIENT", "NOTE_CARD",
-        "RECORDER", "TODAY_CARD", "TODAY_CLOCK", "TODAY_CLOCK1", "TODAY_CLOCK2", "TODAY_CLOCK3",
+        "RECORDER", "TODAY_CARD", "TODAY_CLOCK", "TODAY_CLOCK1", "TODAY_CLOCK2", "TODAY_CLOCK3", "WATER_CLOCK",
         "MARK_CARD", "MARK_CARD_LIGHT", "MARK_CLOCK", "PATROL", "LIQUID_GLASS",
     )
 

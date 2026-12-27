@@ -638,8 +638,8 @@ private val EN_DICT: Map<String, String> = mapOf(
     "确认" to "Confirm",
     "确认重置" to "Confirm reset",
     "粘贴到这里" to "Paste here",
-    "粘贴模板文本（JSON 或网页 HTML），也可从文件选择。" to
-        "Paste template text (JSON or web HTML), or pick from file.",
+    "粘贴模板文本（JSON），也可从文件选择。" to
+        "Paste template text (JSON), or pick from file.",
     "给图片添加水印" to "Watermark photos",
     "自动定位（可点此处手动编辑）" to "Auto location (tap to edit)",
     "持续定位（可点此处手动编辑）" to "Continuous location (tap to edit)",
@@ -694,8 +694,7 @@ private val EN_DICT: Map<String, String> = mapOf(
     "单行横排" to "Single Line",
     "渐变底栏" to "Gradient Bar",
     "便签卡" to "Sticky Note",
-    "胶片场记" to "Film Slate",
-    "杂志卡片" to "Magazine",
+    "水印-打卡" to "Watermark Clock-in",
     "今日·工程" to "Today Site",
     "今日·打卡" to "Today Clock-in",
     "今日·打卡1" to "Today Clock-in 1",

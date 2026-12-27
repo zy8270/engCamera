@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -36,16 +35,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -59,15 +55,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.FieldType
-import com.engcamera.data.TemplateBackend
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.WatermarkState
 import com.engcamera.data.WatermarkTemplate
 import com.engcamera.ui.theme.ChromeScrim
 import com.engcamera.ui.ReorderableGrid
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import com.engcamera.watermark.WebTemplateRenderer
 import kotlin.math.roundToInt
 import com.engcamera.i18n.I18n
 
@@ -221,7 +213,7 @@ fun TemplateSelector(
                 text = {
                     Column {
                         Text(
-                            I18n.t("粘贴模板文本（JSON 或网页 HTML），也可从文件选择。"),
+                            I18n.t("粘贴模板文本（JSON），也可从文件选择。"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -356,11 +348,9 @@ private fun TemplateCard(
     }
 }
 
-/** 模板缩略图：原生直接绘制；网页走 WebView 缓存（miss 时触发渲染，tick 回来重组） */
 @Composable
 private fun TemplateThumb(template: WatermarkTemplate, modifier: Modifier) {
     BoxWithConstraints(modifier) {
-        val context = LocalContext.current
         val widthPx = with(LocalDensity.current) { maxWidth.toPx() }.roundToInt().coerceAtLeast(1)
         val fakeState = remember(template) {
             // 全量快照模板（导入的）：直接用快照状态（含字段值），缩略图=导出时的样子。
@@ -382,68 +372,22 @@ private fun TemplateThumb(template: WatermarkTemplate, modifier: Modifier) {
                 style = template.style,
             )
         }
-        if (template.backend == TemplateBackend.WEB) {
-            // 网页模板按成片参考宽渲染再等比缩放：用缩略图实际宽度会让
-            // max-width 内容挤成窄竖条（用户反馈"预览宽度窄过了"）
-            val webWidth = 1080
-            val tick by WebTemplateRenderer.tick.collectAsState()
-            val key = remember(fakeState, template) {
-                WebTemplateRenderer.cacheKey(fakeState, template, SAMPLE_DYNAMIC, webWidth)
-            }
-            // 内存缓存优先；miss 时先显磁盘缓存的上次渲染结果（秒开，避免选择器开一片空白），
-            // 后台渲染完成后 tick 重组自动换新图并覆盖写盘
-            val bmp = remember(key, tick) { WebTemplateRenderer.current(key) }
-            val diskBmp by produceState<android.graphics.Bitmap?>(null, key, bmp == null) {
-                value = if (bmp == null) {
-                    withContext(Dispatchers.IO) { WebTemplateRenderer.loadThumb(context, template.id) }
-                } else null
-            }
-            LaunchedEffect(key) {
-                if (WebTemplateRenderer.current(key) == null) {
-                    WebTemplateRenderer.warmAsync(
-                        context, key, template, fakeState, SAMPLE_DYNAMIC, webWidth,
-                        diskThumbId = template.id,
-                    )
-                }
-            }
-            val shown = bmp ?: diskBmp
-            if (shown != null) {
-                Image(
-                    bitmap = shown.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Default.AutoFixHigh,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .alpha(0.4f),
-                    )
-                }
-            }
-        } else {
-            // 首屏多张缩略图一起进入时不要在滑入动画里同步绘制。
-            val block = rememberEditorPreview(fakeState, widthPx, SAMPLE_DYNAMIC)
-                ?: return@BoxWithConstraints
-            block.glass?.let {
-                Image(
-                    bitmap = it.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+        // 首屏多张缩略图一起进入时不要在滑入动画里同步绘制。
+        val block = rememberEditorPreview(fakeState, widthPx, SAMPLE_DYNAMIC)
+            ?: return@BoxWithConstraints
+        block.glass?.let {
             Image(
-                bitmap = block.bitmap.asImageBitmap(),
+                bitmap = it.asImageBitmap(),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        Image(
+            bitmap = block.bitmap.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }

@@ -1,6 +1,5 @@
 package com.engcamera.projectgroup
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -22,25 +21,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.WatermarkState
-import com.engcamera.data.WatermarkTemplates
 import com.engcamera.i18n.I18n
 import com.engcamera.util.WatermarkImageStore
 import com.engcamera.watermark.ImageWatermark
 import com.engcamera.watermark.WatermarkRenderer
-import com.engcamera.watermark.WebTemplateRenderer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -60,7 +53,6 @@ internal fun ProjectWatermarkPreview(
         modifier.fillMaxSize().background(Color(0xFF40556C)),
         contentAlignment = Alignment.Center,
     ) {
-        val context = LocalContext.current
         val w = constraints.maxWidth
         val h = constraints.maxHeight
         if (w < 2 || h < 2) return@BoxWithConstraints
@@ -74,7 +66,7 @@ internal fun ProjectWatermarkPreview(
             value = null
             value = try {
                 withContext(previewDispatcher) {
-                    val frame = renderPreview(context, state, dynamic, width, height, margin)
+                    val frame = renderPreview(state, dynamic, width, height, margin)
                     if (frame == null) Preview(message = I18n.t("暂无水印")) else Preview(frame)
                 }
             } catch (e: CancellationException) {
@@ -101,31 +93,16 @@ private class Picture(
 
 /** 块和图片在同一参考画面中布局，再把两者的旋转外接框整体缩放到卡片。 */
 private suspend fun renderPreview(
-    context: Context,
     state: WatermarkState,
     dynamic: DynamicValues,
     width: Int,
     height: Int,
     margin: Float,
 ): Bitmap? {
-    val isWeb = WatermarkRenderer.webCacheKey(state, dynamic, BASIS) != null
-    val values = if (isWeb) WebTemplateRenderer.previewDynamic(dynamic) else dynamic
-    if (isWeb) {
-        val key = checkNotNull(WatermarkRenderer.webCacheKey(state, values, BASIS))
-        val template = checkNotNull(WatermarkTemplates.find(state.templateId))
-        val ready = withTimeoutOrNull(6000L) {
-            suspendCancellableCoroutine<Boolean> { continuation ->
-                WebTemplateRenderer.warmAsync(context, key, template, state, values, BASIS) {
-                    if (continuation.isActive) continuation.resume(it != null)
-                }
-            }
-        }
-        check(ready == true)
-    }
     currentCoroutineContext().ensureActive()
     if (state.photoFooter) {
         val footer = com.engcamera.watermark.PhotoFooter.preview(
-            BASIS, FRAME_HEIGHT, state, values, com.engcamera.data.FullScreenWatermarkStore.current,
+            BASIS, FRAME_HEIGHT, state, dynamic, com.engcamera.data.FullScreenWatermarkStore.current,
         ) ?: return null
         return try {
             val scale = minOf(width.toFloat() / footer.width, height.toFloat() / footer.height)
@@ -138,14 +115,13 @@ private suspend fun renderPreview(
             footer.recycle()
         }
     }
-    val block = WatermarkRenderer.render(state, BASIS, values)
+    val block = WatermarkRenderer.render(state, BASIS, dynamic)
     val pictures = mutableListOf<Picture>()
     try {
-        val factor = if (isWeb) WebTemplateRenderer.webDrawFraction(state) * BASIS / block.width else 1f
         val rotation = if (state.followGravity) 0f else state.rotationDeg
         // 工程缩略图按竖屏 3:4 参考画面排版，再裁到图文整体范围。
-        val bw = block.contentW * factor
-        val bh = block.contentH * factor
+        val bw = block.contentW.toFloat()
+        val bh = block.contentH.toFloat()
         val (left, top) = WatermarkRenderer.positionBlock(
             BASIS, FRAME_HEIGHT, bw.roundToInt(), bh.roundToInt(), state.anchorX, state.anchorY, rotation,
             edgeToEdge = WatermarkRenderer.isFullWidthBar(state),
@@ -163,7 +139,7 @@ private suspend fun renderPreview(
             return rect
         }
         val target = if (block.width > 1) {
-            include(cx, cy, block.width * factor, block.height * factor, rotation)
+            include(cx, cy, block.width.toFloat(), block.height.toFloat(), rotation)
         } else null
         val fields = ImageWatermark.imageFields(state).filter { it.second.imageOpacity > 0 }
         // 即使某个工程有多张图片，也只在合成期间持有受限采样的小图。
@@ -204,7 +180,7 @@ private suspend fun renderPreview(
             canvas.save()
             canvas.rotate(rotation, cx, cy)
             paint.alpha = state.style.overallOpacity.coerceIn(10, 100) * 255 / 100
-            if (state.style.layout == "LIQUID_GLASS" && !isWeb) {
+            if (state.style.layout == "LIQUID_GLASS") {
                 // 在小图上直接采样卡片底图和下层图片，沿用成片的折射、着色和模糊。
                 val cw = (target.width() * fit).roundToInt().coerceAtLeast(1)
                 val ch = (target.height() * fit).roundToInt().coerceAtLeast(1)
@@ -224,7 +200,6 @@ private suspend fun renderPreview(
         return output
     } finally {
         pictures.forEach { it.bitmap.recycle() }
-        // 网页模板的原始位图由 WebView 渲染器管理，卡片只持有合成后的缩略图。
-        if (!isWeb) block.bitmap.recycle()
+        block.bitmap.recycle()
     }
 }

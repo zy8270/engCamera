@@ -155,10 +155,7 @@ data class WatermarkStyle(
     val recDotOffset: Float = 0.02f,          // 记录点额外左边距（相对水印块宽度比例，默认 2%）
     val borderWidth: Float = 1f,              // 边框卡片：边框粗细倍数（1=标准线宽）
     val gradientColor: Long = 0xFF000000L,    // 渐变底栏：渐变基色（顶部透明→底部此色）
-    val webScale: Float = 1.5f,               // 网页模板整体缩放（1=模板原始大小，默认 1.5=块宽 75% 画面宽，用户拍板 2026-10-14）
     val weatherEmoji: Boolean = true,         // 天气文本首位扁平 emoji（如 ☀️ 晴 26℃），默认开
-    // ---- v156 网页透明度独立 ----
-    val webBgOpacity: Int = 85,               // 网页模板面板不透明度百分比（0-100；独立于原生 bgOpacity，互不串值）
     // ---- v158 液态玻璃：参数对齐 AndroidLiquidGlassView 库（预览用库视图实时渲染，
     //      成片用同款 AGSL 着色器的 CPU 移植；dp 值按 画面宽/360 等比换算成 px 保证预览/成片一致）----
     val glassCornerRadius: Float = 15f,      // 圆角：占短边百分比 0~50（50%=正半圆封顶，默认 15%；v236 前为 dp 0~99）
@@ -261,7 +258,7 @@ fun stripLatLng(text: String): String = addressWithoutCoordinates(text).ifBlank 
 
 /**
  * 动态值占位符本地化：LocationSource 输出的"未获取定位"/"定位中…"是中文原文，
- * 英文模式下直接烧进成片会是中文（v0.6.14）。原生/网页渲染共用。
+ * 英文模式下直接烧进成片会是中文（v0.6.14）。
  */
 fun localizeDynamicPlaceholder(text: String): String = when (text) {
     "未获取定位" -> com.engcamera.i18n.I18n.t("未获取定位")
@@ -426,10 +423,6 @@ fun defaultFields(): List<WatermarkField> = listOf(
 
 // ================= 水印模板（0.6.0） =================
 
-/** 模板渲染后端：原生 Canvas（内置默认，高性能） / WebView 网页（导入与花哨内置） */
-@Serializable
-enum class TemplateBackend { NATIVE, WEB }
-
 /** 模板的字段定义：切换模板时生成字段，deletable 覆盖类型默认规则 */
 @Serializable
 data class TemplateFieldDef(
@@ -457,15 +450,11 @@ data class TemplateOptionDef(
 
 /**
  * 水印模板：布局+默认样式+字段配置+可调选项。
- * NATIVE 用 style.layout 标识布局由 WatermarkRenderer 绘制；
- * WEB 用 html（占位符 {{TYPE|label=..|deletable=..}}，data-name 为模板名）由 WebView 渲染。
  */
 @Serializable
 data class WatermarkTemplate(
     val id: String,
     val name: String,
-    val backend: TemplateBackend = TemplateBackend.NATIVE,
-    val html: String? = null,
     val fields: List<TemplateFieldDef> = emptyList(),
     val style: WatermarkStyle = WatermarkStyle(),
     val options: List<TemplateOptionDef> = emptyList(),
@@ -515,8 +504,6 @@ data class ProjectGroups(
 data class TemplateExport(
     val format: Int = 2,
     val name: String,
-    val backend: TemplateBackend = TemplateBackend.NATIVE,
-    val html: String? = null,
     val options: List<TemplateOptionDef> = emptyList(),
     val state: WatermarkState,
 )
