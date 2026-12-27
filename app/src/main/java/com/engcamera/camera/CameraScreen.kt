@@ -13,6 +13,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
+import androidx.core.view.doOnAttach
+import androidx.core.view.doOnLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
@@ -683,7 +685,12 @@ fun CameraScreen(
                                 checks++
                                 if (checks >= 3) {
                                     android.util.Log.w("CameraEngine", "No preview after 1500ms, attempt=$attempt video=$video")
-                                    if (attempt < 2) rebindWithWatchdog(attempt + 1)
+                                    if (attempt < 2) {
+                                        rebindWithWatchdog(attempt + 1)
+                                    } else if (video) {
+                                        vm.showToast(I18n.t("录像启动失败"))
+                                        vm.setVideoMode(false)
+                                    }
                                 } else {
                                     check()
                                 }
@@ -700,8 +707,15 @@ fun CameraScreen(
                 engine.init(
                     onReady = {
                         if (vm.engine === engine) {
-                            providerReady = true
-                            vm.rebind?.invoke()
+                            // 冷启动时先等 TextureView 附着并完成首轮布局，再创建相机会话。
+                            previewView.doOnAttach { attached ->
+                                attached.doOnLayout {
+                                    if (vm.engine === engine) {
+                                        providerReady = true
+                                        vm.rebind?.invoke()
+                                    }
+                                }
+                            }
                         }
                     },
                     onError = initError@{ t ->

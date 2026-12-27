@@ -130,6 +130,26 @@ object MediaSaver {
         }
     }
 
+    internal suspend fun saveEncodedPhoto(
+        context: Context, file: java.io.File, takenAtMs: Long, treeUri: Uri?, projectName: String?,
+    ): Uri {
+        val name = timeStampName(if (treeUri == null) "jpg" else "jpeg", projectName)
+        var pending: Uri? = null
+        try {
+            return writeJpeg(context, treeUri, name, takenAtMs, onCreated = { pending = it }) { out ->
+                file.inputStream().use { it.copyTo(out) }
+            }
+        } catch (t: Throwable) {
+            pending?.let { uri ->
+                runCatching {
+                    if (treeUri == null) context.contentResolver.delete(uri, null, null)
+                    else DocumentsContract.deleteDocument(context.contentResolver, uri)
+                }
+            }
+            throw t
+        }
+    }
+
     private suspend fun writeJpeg(
         context: Context,
         treeUri: Uri?,

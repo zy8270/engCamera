@@ -190,19 +190,19 @@ internal fun GalleryContent(
         if (more.any { it.uri !in page.positions }) more = emptyList()
     }
     LaunchedEffect(page.filter) { if (page.cells > 0) grid.scrollToItem(0) }
-    val renameGrant = rememberLauncherForActivityResult(StartIntentSenderForResult()) {
-        vm.resumeRename(it.resultCode == Activity.RESULT_OK)
+    val mediaGrant = rememberLauncherForActivityResult(StartIntentSenderForResult()) {
+        vm.resumeMediaWrite(it.resultCode == Activity.RESULT_OK)
     }
-    val renameLegacy = rememberLauncherForActivityResult(RequestPermission()) { vm.resumeRename(it) }
-    LaunchedEffect(state.renamePermission) {
-        val request = state.renamePermission ?: return@LaunchedEffect
+    val mediaLegacy = rememberLauncherForActivityResult(RequestPermission()) { vm.resumeMediaWrite(it) }
+    LaunchedEffect(state.mediaWritePermission) {
+        val request = state.mediaWritePermission ?: return@LaunchedEffect
         vm.permissionLaunched()
         try {
             if (request.sender != null)
-                renameGrant.launch(IntentSenderRequest.Builder(request.sender).build())
-            else renameLegacy.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                mediaGrant.launch(IntentSenderRequest.Builder(request.sender).build())
+            else mediaLegacy.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } catch (_: Exception) {
-            vm.resumeRename(false)
+            vm.resumeMediaWrite(false)
         }
     }
     val deleteLauncher =

@@ -20,7 +20,7 @@ import java.io.File
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.*
 
-internal data class RenamePermission(val sender: IntentSender?)
+internal data class MediaWritePermission(val sender: IntentSender?)
 internal data class RenameFile(val item: MediaEntry, val target: String)
 
 @Composable

@@ -13,6 +13,7 @@ data class PhotoConfirmation(
     val roll: Int,
     val frameRotation: Int,
     private val draggedAnchor: Pair<Float, Float>? = null,
+    val mirrored: Boolean = false,
 ) {
     /** 预览、拖动与保存共用同一份工程快照，避免切换时混用不同工程的字段、角标和名称。 */
     fun resolve(groups: ProjectGroups): ProjectGroupEntry {

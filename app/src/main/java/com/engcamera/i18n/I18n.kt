@@ -175,6 +175,8 @@ private val EN_DICT: Map<String, String> = mapOf(
     "保存失败：{msg}" to "Save failed: {msg}",
     "正在为视频合成水印…" to "Compositing watermark…",
     "录像失败（错误码 {code}）" to "Recording failed (code {code})",
+    "原尺寸处理失败，将以预览尺寸保存" to "Full-resolution processing failed. Saving at preview size.",
+    "已切换至兼容录像模式" to "Switched to compatible video mode",
     "录像启动失败" to "Failed to start recording",
     "水印视频已保存" to "Watermarked video saved",
     "水印视频保存失败，已保留原片" to "Failed to save watermarked video, original kept",

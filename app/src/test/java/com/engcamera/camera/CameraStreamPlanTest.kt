@@ -76,14 +76,18 @@ class CameraStreamPlanTest {
     }
 
     @Test
-    fun sampleRespectsRotationAndBudgetWithoutReducingStandardPhotos() {
-        val mb = 1024L * 1024
-        assertEquals(1, photoSampleSize(4096, 3072, 128 * mb))
-        assertEquals(1, photoSampleSize(4000, 3000, 256 * mb))
-        assertEquals(2, photoSampleSize(6144, 4608, 256 * mb))
-        assertEquals(2, photoSampleSize(4608, 6144, 256 * mb))
-        assertEquals(1, photoSampleSize(6144, 4608, 512 * mb))
-        assertEquals(2, photoSampleSize(8192, 6144, 1024 * mb))
-        assertEquals(4, photoSampleSize(12000, 9000, 256 * mb))
+    fun previewIsBoundedEvenOnLargeHeapDevices() {
+        assertEquals(1, previewSampleSize(4096, 3072))
+        assertEquals(1, previewSampleSize(4000, 3000))
+        assertEquals(2, previewSampleSize(7008, 5256))
+        assertEquals(2, previewSampleSize(5256, 7008))
+        assertEquals(2, previewSampleSize(4096, 4096))
+        assertEquals(4, previewSampleSize(12000, 9000))
+    }
+
+    @Test
+    fun videoTimeoutRelaxesNativeAspectWithoutDroppingViewport() {
+        val plans = cameraStreamPlans(FrameRatio.STANDARD, true, true, timeouts = 1)
+        assertEquals(listOf(CameraStreamPlan(video = true)), plans)
     }
 }

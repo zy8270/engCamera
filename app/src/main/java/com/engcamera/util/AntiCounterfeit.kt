@@ -89,8 +89,16 @@ object AntiCounterfeit {
     /** 14 个区域的量化等级（0..31）；位图不可用时返回 null */
     internal fun levelsOf(src: Bitmap, overlay: Overlay? = null): IntArray? {
         if (src.isRecycled || src.width < COLS || src.height < ROWS) return null
-        val w = src.width
-        val h = src.height
+        return levelsFromCells(src.width, src.height) { buffer, x, y, w, h ->
+            src.getPixels(buffer, 0, w, x, y, w, h)
+            overlay?.applyTo(buffer, x, y, w, h)
+        }
+    }
+
+    internal fun levelsFromCells(
+        w: Int, h: Int, read: (IntArray, Int, Int, Int, Int) -> Unit,
+    ): IntArray {
+        require(w >= COLS && h >= ROWS)
         // 单元灰度：只采上部 SAMPLE_ROWS 行（下部留给水印/防伪条）
         val cellGray = FloatArray(COLS * SAMPLE_ROWS)
         val px = IntArray(0)
@@ -105,8 +113,7 @@ object AntiCounterfeit {
                 val cellW = (x1 - x0).coerceAtLeast(1)
                 val need = cellW * cellH
                 if (buffer.size < need) buffer = IntArray(need)
-                src.getPixels(buffer, 0, cellW, x0, y0, cellW, cellH)
-                overlay?.applyTo(buffer, x0, y0, cellW, cellH)
+                read(buffer, x0, y0, cellW, cellH)
                 var sum = 0L
                 for (i in 0 until need) {
                     val p = buffer[i]

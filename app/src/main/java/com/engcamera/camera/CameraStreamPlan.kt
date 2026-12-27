@@ -15,9 +15,10 @@ internal fun cameraStreamPlans(
     ratio: FrameRatio,
     videoMode: Boolean,
     scan: Boolean,
+    timeouts: Int = 0,
 ): List<CameraStreamPlan> = buildList {
     if (videoMode) {
-        if (ratio == FrameRatio.STANDARD) add(CameraStreamPlan(video = true, native4x3 = true))
+        if (ratio == FrameRatio.STANDARD && timeouts == 0) add(CameraStreamPlan(video = true, native4x3 = true))
         // 编码器不支持当前档位的 4:3 时，仍按选中的画幅同步裁剪预览和录像。
         add(CameraStreamPlan(video = true))
     } else {
@@ -48,12 +49,11 @@ internal fun previewRecovery(video: Boolean, timeouts: Int) = PreviewRecovery(
     smallPreview = !video && timeouts >= 2,
 )
 
-// 旋转或保留原片时可能同时持有两张 ARGB 位图。常规 4:3 的 4096 档保持原尺寸。
-internal fun photoSampleSize(width: Int, height: Int, heapBytes: Long): Int {
-    val pixelBudget = maxOf(4096L * 3072, heapBytes / 2 / 8)
+// 硬件 Canvas 只接收安全尺寸的预览。原始 JPEG 独立保留到保存结束。
+internal fun previewSampleSize(width: Int, height: Int): Int {
     var sample = 1
-    while (maxOf(width, height) / sample >= 8192 ||
-        (width / sample).toLong() * (height / sample) > pixelBudget
+    while (maxOf(width, height) > 4096L * sample ||
+        width.toLong() * height > 4096L * 3072 * sample * sample
     ) sample *= 2
     return sample
 }
