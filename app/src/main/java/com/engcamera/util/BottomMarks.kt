@@ -147,6 +147,7 @@ object BottomMarks {
         // 仅扩展底栏测量时使用，不改变普通角标的字号与定位。
         measureWidth: ((Float) -> Unit)? = null,
         codeWidthLimit: Float = Float.POSITIVE_INFINITY,
+        codeScale: Float = 1f,
     ): Float {
         val hasCode = !code.isNullOrBlank()
         val hasBadge = badgeEnabled
@@ -182,6 +183,7 @@ object BottomMarks {
 
         // 同一把画笔负责字高、避让和最终绘制。非目标模板保留原画笔和角标。
         val codePaint = AntiCounterfeit.stripPaint(w).apply {
+            textSize *= codeScale
             if (fixedBold != null) typeface = fixedBold
         }
         val badgeHeight = if (hasBadge) {
@@ -204,7 +206,7 @@ object BottomMarks {
         canvas.restore()
         // 仅导航码的避让距离使用固定行高。品牌与防伪文字仍按实测墨迹绘制。
         // 否则先算指纹时的占位码与成片实码字高可能差一两像素，反过来改变采样位置。
-        val occupied = badgeHeight + if (hasCode) AntiCounterfeit.stripTextSize(w) else 0f
+        val occupied = badgeHeight + if (hasCode) codePaint.textSize else 0f
         return occupied + AntiCounterfeit.stripBottomInset(if (norm % 180 == 0) h else w)
     }
 

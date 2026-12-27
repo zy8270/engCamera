@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.80/engCamera-v0.6.80-401.apk?sha256=4a0ae7b415a801fc1aa1ab98ac87b767f0dc242e80bf6f66b80c9a659fef91fa">⬇️ Download v0.6.80 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.80/engCamera-v0.6.80-402.apk?sha256=85c78195111f19ceee19c4c5cc7ea3d15ecf1c811ab377fa215de0fb0b35e9f3">⬇️ Download v0.6.80 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -16,9 +16,11 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.80 · 401** · 2026-12-27 · [engCamera-v0.6.80-401.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.80/engCamera-v0.6.80-401.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.80 · 402** · 2026-12-27 · [engCamera-v0.6.80-402.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.80/engCamera-v0.6.80-402.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
 ## Using v0.6.80
+
+**How do I resize the anti-forgery code?** Use the slider below the code input to adjust its size from 40% to 200% independently of the brand badge.
 
 **How do I pin a field to the bottom?** In any of the four engineering templates, edit a note or custom text field, enable field highlights and choose the first preset, **Row background**. Pick a background color. Pinned rows keep their relative order, and adjacent rows of the same color share a continuous background.
 

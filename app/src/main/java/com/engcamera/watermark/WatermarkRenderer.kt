@@ -1,5 +1,6 @@
 package com.engcamera.watermark
 
+import com.engcamera.data.codeScale
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
@@ -3234,6 +3235,7 @@ object WatermarkRenderer {
             com.engcamera.util.BottomMarks.drawBottomCorner(
                 canvas, canvasW, canvasH,
                 code = code.takeIf { state.antiFake },
+                codeScale = state.codeScale,
                 badgeImage = badge,
                 rollDeg = roll,
                 line1 = state.brandBadgeLine1,

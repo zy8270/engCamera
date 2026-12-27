@@ -834,6 +834,7 @@ private val EN_DICT: Map<String, String> = mapOf(
     "使用默认角标" to "Using the default badge",
     "已使用自定义图片" to "Custom image in use",
     // v0.6.40：导入图片角标的大小拉杆
+    "防伪码大小" to "Code size",
     "角标大小" to "Badge size",
     // ---------- v0.6.19 拼图（连拍拼图） ----------
     "拼图" to "Collage",

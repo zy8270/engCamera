@@ -1,5 +1,6 @@
 package com.engcamera.watermark
 
+import com.engcamera.data.codeScale
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -110,7 +111,7 @@ internal object PhotoFooter {
     private fun marks(state: WatermarkState, basis: Int, code: () -> String?): Part? {
         if (!state.marksEnabled || (!state.brandBadge && !state.antiFake)) return null
         val badge = if (state.brandBadge) BrandBadgeImage.current(state.brandBadgeFile) else null
-        val codeWidth = basis * .22f
+        val codeWidth = basis * (.22f * state.codeScale).coerceAtMost(.38f)
         var width = 0f
         val inset = WatermarkRenderer.drawFrameMarks(
             Canvas(), basis, basis, state, AntiCounterfeit.PLACEHOLDER, null, badge = badge,

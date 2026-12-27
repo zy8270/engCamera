@@ -18,7 +18,7 @@ android {
         applicationId = "com.engcamera"
         minSdk = 24
         targetSdk = 36
-        versionCode = 401
+        versionCode = 402
         versionName = "0.6.80"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

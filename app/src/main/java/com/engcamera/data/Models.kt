@@ -305,6 +305,8 @@ data class WatermarkState(
      * 属用户主动选择（编辑器对话框里会写明）。
      */
     val antiFakeCode: String = "",
+    /** 防伪码字号倍率，独立于品牌角标大小。 */
+    val antiFakeScale: Float = 1f,
     // ---- v0.6.16 品牌 logo（4 款工程模板标题栏左侧；默认关=不显示）----
     val logoEnabled: Boolean = false,
     /** 自定义 logo 文件名（空=用 app 图标；实际文件在 filesDir/brand_logo/ 下） */
@@ -338,6 +340,11 @@ data class WatermarkState(
     /** 照片的第十个位置。保留原锚点给录像及旧版模板，旧工程默认在图内。 */
     val photoFooter: Boolean = false,
 )
+
+internal val antiFakeScaleRange = 0.4f..2f
+internal val WatermarkState.codeScale: Float
+    get() = if (antiFakeScale.isFinite()) antiFakeScale.coerceIn(antiFakeScaleRange) else 1f
+
 
 /**
  * 标注文字模板记忆（v0.6.43，用户需求 2026-11-23）：下次添加文字时默认用这套

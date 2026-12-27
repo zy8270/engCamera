@@ -1,5 +1,7 @@
 package com.engcamera.editor
 
+import com.engcamera.data.codeScale
+import com.engcamera.data.antiFakeScaleRange
 import com.engcamera.ui.ScrollingTextField
 import android.Manifest
 import android.content.Intent
@@ -1114,6 +1116,8 @@ fun EditorScreen(
 
     if (showAntiFakeDialog) {
         AntiFakeDialog(
+            codeScale = state.codeScale,
+            onCodeScaleChange = vm::setAntiFakeScale,
             manualCode = state.antiFakeCode,
             antiFakeOn = state.antiFake,
             badgeEnabled = state.brandBadge,
@@ -1208,6 +1212,8 @@ private fun AntiFakeRow(
  */
 @Composable
 private fun AntiFakeDialog(
+    codeScale: Float,
+    onCodeScaleChange: (Float) -> Unit,
     manualCode: String,
     antiFakeOn: Boolean,
     badgeEnabled: Boolean,
@@ -1296,6 +1302,12 @@ private fun AntiFakeDialog(
                     )
                     Text(I18n.t("留空自动生成。手填码仅供显示，带批注的照片不参与校验。"),
                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    SizeSliderRow(
+                        label = I18n.t("防伪码大小"),
+                        value = codeScale,
+                        range = antiFakeScaleRange,
+                        onValueChange = onCodeScaleChange,
+                    )
                 }
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 FieldSwitch(I18n.t("品牌角标"), I18n.t(when {

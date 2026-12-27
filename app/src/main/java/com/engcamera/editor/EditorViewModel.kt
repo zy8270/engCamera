@@ -1,5 +1,6 @@
 package com.engcamera.editor
 
+import com.engcamera.data.antiFakeScaleRange
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
@@ -156,6 +157,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
     }
 
     // ---------- v0.6.16 防伪码 ----------
+
+    fun setAntiFakeScale(scale: Float) {
+        repo.update(persist = false) { it.copy(antiFakeScale = scale.coerceIn(antiFakeScaleRange)) }
+        scheduleScalarPersist()
+    }
 
     fun setAntiFake(on: Boolean) = repo.update { it.copy(antiFake = on) }
 
