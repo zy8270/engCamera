@@ -96,7 +96,25 @@ internal fun HighlightFieldDialog(
 ) {
     var advanced by remember { mutableStateOf(false) }
     val presets = remember(style) { FieldHighlight.presets(style) }
-    val currentPreset = preset.coerceIn(0, presets.lastIndex)
+    val hasBackground = FieldHighlight.supportsBackground(style)
+    val currentPreset = when {
+        hasBackground && !enabled && preset == 0 && scale < 0 && glow < 0 && color == 0L -> FieldHighlight.BACKGROUND
+        else -> preset.takeIf { it in presets.indices } ?: 0
+    }
+    val background = currentPreset == FieldHighlight.BACKGROUND
+    var pickingColor by remember { mutableStateOf(false) }
+    if (pickingColor) {
+        ColorPickerDialog(
+            title = I18n.t("背景颜色"),
+            initial = if (color == 0L) com.engcamera.data.TODAY_CARD_BLUE else color,
+            allowAlpha = false,
+            onDismiss = { pickingColor = false },
+            onConfirm = {
+                pickingColor = false
+                onChange(enabled, currentPreset, scale, glow, it, true)
+            },
+        )
+    }
     val effectiveScale = if (scale > 0f) scale else presets[currentPreset].sizeScale
     val effectiveGlow = if (glow >= 0f) glow else 1f
     val maxScale = FieldHighlight.maxScale(style)
@@ -152,7 +170,8 @@ internal fun HighlightFieldDialog(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            presets.forEachIndexed { i, p ->
+                            FieldHighlight.displayOrder(style).forEach { i ->
+                                val p = presets[i]
                                 HighlightPresetCard(
                                     style = style,
                                     index = i,
@@ -172,48 +191,62 @@ internal fun HighlightFieldDialog(
                             onChange = { onChange(enabled, currentPreset, it, glow, color, false) },
                             onFinished = { v -> onChange(enabled, currentPreset, v, glow, color, true) },
                         )
-                        HighlightSliderRow(
-                            label = I18n.t("发光强度"),
-                            value = effectiveGlow,
-                            range = 0f..2f,
-                            onChange = { onChange(enabled, currentPreset, scale, it, color, false) },
-                            onFinished = { v -> onChange(enabled, currentPreset, scale, v, color, true) },
-                        )
-                        // ---------- 折叠：高级 ----------
-                        TextButton(
-                            onClick = { advanced = !advanced },
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                        ) {
-                            Text(
-                                I18n.t("高级选项 ▼").removeSuffix(" ▼"),
-                                style = MaterialTheme.typography.labelMedium,
+                        if (background) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { pickingColor = true }) {
+                                    Box(Modifier.size(22.dp).clip(CircleShape).background(
+                                        Color(if (color == 0L) com.engcamera.data.TODAY_CARD_BLUE else color)
+                                    ))
+                                    Text(I18n.t("背景颜色"), Modifier.padding(start = 8.dp))
+                                }
+                                TextButton(onClick = { onChange(enabled, currentPreset, -1f, -1f, 0L, true) }) {
+                                    Text(I18n.t("恢复预设默认"))
+                                }
+                            }
+                        } else {
+                            HighlightSliderRow(
+                                label = I18n.t("发光强度"),
+                                value = effectiveGlow,
+                                range = 0f..2f,
+                                onChange = { onChange(enabled, currentPreset, scale, it, color, false) },
+                                onFinished = { v -> onChange(enabled, currentPreset, scale, v, color, true) },
                             )
-                            Text(
-                                "▼", modifier = Modifier.padding(start = 4.dp).disclosureArrow(advanced),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
-                        Disclosure(advanced) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // ---------- 折叠：高级 ----------
+                            TextButton(
+                                onClick = { advanced = !advanced },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                            ) {
                                 Text(
-                                    I18n.t("发光颜色"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    I18n.t("高级选项 ▼").removeSuffix(" ▼"),
+                                    style = MaterialTheme.typography.labelMedium,
                                 )
-                                HighlightColorRow(
-                                    selected = color,
-                                    onSelect = {
-                                        onChange(enabled, currentPreset, scale, glow, it, true)
-                                    },
+                                Text(
+                                    "▼", modifier = Modifier.padding(start = 4.dp).disclosureArrow(advanced),
+                                    style = MaterialTheme.typography.labelMedium,
                                 )
-                                TextButton(
-                                    onClick = { onChange(enabled, currentPreset, -1f, -1f, 0L, true) },
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                                ) {
+                            }
+                            Disclosure(advanced) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        I18n.t("恢复预设默认"),
-                                        style = MaterialTheme.typography.labelMedium,
+                                        I18n.t("发光颜色"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    HighlightColorRow(
+                                        selected = color,
+                                        onSelect = {
+                                            onChange(enabled, currentPreset, scale, glow, it, true)
+                                        },
+                                    )
+                                    TextButton(
+                                        onClick = { onChange(enabled, currentPreset, -1f, -1f, 0L, true) },
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                    ) {
+                                        Text(
+                                            I18n.t("恢复预设默认"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -244,7 +277,7 @@ private fun HighlightPresetCard(
     val thumb = remember(style, index, wPx, hPx, sample) {
         val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bmp)
-        canvas.drawColor(backdrop.toArgb())
+        canvas.drawColor(if (index == FieldHighlight.BACKGROUND) com.engcamera.data.TODAY_CARD_BLUE.toInt() else backdrop.toArgb())
         // 发光基准按字号放大：面板缩略图很小，按卡片宽算出来的光晕会看不见
         val textPx = hPx * 0.34f
         val paint = FieldHighlight.previewPaint(

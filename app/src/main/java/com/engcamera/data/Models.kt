@@ -99,7 +99,7 @@ data class WatermarkField(
      * → 液态玻璃第 1 个预设），所以每款模板的预设数保持一致。
      */
     val highlight: Boolean = false,
-    /** 高亮预设编号（0..PRESET_COUNT-1） */
+    /** 高亮预设编号（0..4 通用，5 工程背景） */
     val highlightPreset: Int = 0,
     /** 字号倍率微调；-1 = 跟随预设，>0 = 用户拉杆值 */
     val highlightScale: Float = -1f,

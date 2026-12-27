@@ -424,6 +424,7 @@ private val EN_DICT: Map<String, String> = mapOf(
     "发光颜色" to "Glow color",
     "高级选项 ▲" to "Advanced ▲",
     "高级选项 ▼" to "Advanced ▼",
+    "背景高亮" to "Row background",
     "恢复预设默认" to "Reset to preset",
     "当前水印模板暂不支持字段高亮，切换到原生模板后生效" to "This template does not support field highlight yet — switch to a native template",
     "霓虹发光" to "Neon glow",

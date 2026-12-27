@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.79/engCamera-v0.6.79-393.apk?sha256=62cf876d529e836d50c9d11a2f9beb999dc092f3adbcaaaa19ece007a07c7859">⬇️ Download v0.6.79 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.80/engCamera-v0.6.80-401.apk?sha256=4a0ae7b415a801fc1aa1ab98ac87b767f0dc242e80bf6f66b80c9a659fef91fa">⬇️ Download v0.6.80 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -16,9 +16,11 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.79 · 393** · 2026-12-27 · [engCamera-v0.6.79-393.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.79/engCamera-v0.6.79-393.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.80 · 401** · 2026-12-27 · [engCamera-v0.6.80-401.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.80/engCamera-v0.6.80-401.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.79
+## Using v0.6.80
+
+**How do I pin a field to the bottom?** In any of the four engineering templates, edit a note or custom text field, enable field highlights and choose the first preset, **Row background**. Pick a background color. Pinned rows keep their relative order, and adjacent rows of the same color share a continuous background.
 
 **Does the smaller preview affect photo quality?** When you save a large photo, the app reads the original JPEG in strips and draws watermarks and annotations at full resolution. If processing fails, the app lets you know and saves at the preview resolution.
 

@@ -11,7 +11,7 @@ import com.engcamera.R
 import java.io.File
 
 /**
- * 品牌 logo（v0.6.16，用户需求 2026-11-04）：4 款工程模板标题栏左侧的白底方形容器。
+ * 品牌 logo（v0.6.16，用户需求 2026-11-04）：4 款工程模板标题栏左侧的方形容器。
  *
  * - 用户选图走系统选择器（PickVisualMedia 的授权是临时的），必须**复制**进
  *   filesDir/brand_logo/ 存 PNG（保留透明），state 里只存文件名。
@@ -28,6 +28,7 @@ object BrandLogo {
 
     private var appContext: Context? = null
     private var defaultLogo: Bitmap? = null
+    private var foregroundLogo: Bitmap? = null
     private val cache = HashMap<String, Bitmap>()
 
     /** 启动时预热默认图标（Application.onCreate 调用） */
@@ -37,7 +38,7 @@ object BrandLogo {
     }
 
     /** 当前生效的 logo：自定义命中则用它，否则 app 图标 */
-    fun current(logoFile: String): Bitmap? {
+    fun current(logoFile: String, transparentDefault: Boolean = false): Bitmap? {
         val ctx = appContext ?: return null
         if (logoFile.isNotBlank()) {
             cache[logoFile]?.let { if (!it.isRecycled) return it }
@@ -48,6 +49,7 @@ object BrandLogo {
             }
             // 文件丢了（清理/换机）→ 退回默认图标，不崩
         }
+        if (transparentDefault) return foregroundLogo ?: rasterizeDefault(ctx, true).also { foregroundLogo = it }
         return defaultLogo ?: rasterizeDefault(ctx).also { defaultLogo = it }
     }
 
@@ -111,16 +113,16 @@ object BrandLogo {
     }.getOrNull()
 
     /** 默认 logo = app 图标前景铺在品牌蓝底上（与 launcher 自适应图标同观感） */
-    private fun rasterizeDefault(context: Context): Bitmap? = runCatching {
+    private fun rasterizeDefault(context: Context, transparent: Boolean = false): Bitmap? = runCatching {
         val size = MAX_SIDE
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        canvas.drawColor(ContextCompat.getColor(context, R.color.ic_launcher_background))
+        if (!transparent) canvas.drawColor(ContextCompat.getColor(context, R.color.ic_launcher_background))
         val fg = ContextCompat.getDrawable(context, R.drawable.ic_launcher_fg)
         if (fg != null) {
             fg.setBounds(0, 0, size, size)
             fg.draw(canvas)
-        } else {
+        } else if (!transparent) {
             canvas.drawColor(Color.WHITE)
         }
         out

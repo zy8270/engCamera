@@ -7,6 +7,7 @@ import android.text.TextPaint
 import android.text.style.CharacterStyle
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
+import com.engcamera.data.TODAY_CARD_BLUE
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.WatermarkStyle
 
@@ -43,10 +44,37 @@ data class HighlightPreset(
  */
 object FieldHighlight {
 
-    /** 每款模板固定 5 个预设位：切模板时按编号原样映射（用户拍板 2026-12-11） */
-    const val PRESET_COUNT = 5
+    // 已保存的 0..4 保留原含义，背景预设只在界面排序时放在首位。
+    const val BACKGROUND = 5
+    private val cardLayouts = setOf("CLASSIC", "TODAY_CARD", "MARK_CARD", "MARK_CARD_LIGHT")
+    fun supportsBackground(style: WatermarkStyle) = style.layout in cardLayouts
 
-    /** 浅底深字模板：发光色要往深里取，白色发光在浅底上完全看不见 */
+    private fun isUnitLabel(label: String): Boolean {
+        val compact = label.filterNot(Char::isWhitespace)
+        return "施工单位" in compact || "建设单位" in compact || "监理单位" in compact
+    }
+
+    fun background(field: WatermarkField, style: WatermarkStyle, coordinate: Boolean = false): Long? {
+        if (!supportsBackground(style)) return null
+        if (field.highlight && field.highlightPreset == BACKGROUND) {
+            return field.highlightColor.takeUnless { it == 0L } ?: TODAY_CARD_BLUE
+        }
+        if (style.layout == "TODAY_CARD" && !coordinate && isUnitLabel(field.label)) return TODAY_CARD_BLUE
+        return null
+    }
+
+    fun displayOrder(style: WatermarkStyle): List<Int> =
+        if (supportsBackground(style)) listOf(BACKGROUND) + (0 until BACKGROUND)
+        else (0 until BACKGROUND).toList()
+
+    // 浅色背景改用深字，避免白底白字。
+    fun foreground(color: Long): Int {
+        val r = (color shr 16) and 255
+        val g = (color shr 8) and 255
+        val b = color and 255
+        return if (299 * r + 587 * g + 114 * b >= 150000) 0xFF111111.toInt() else -1
+    }
+
     private val LIGHT_LAYOUTS = setOf("TODAY_CARD", "MARK_CARD_LIGHT", "NOTE_CARD")
 
     /** 原生布局白名单 */
@@ -84,11 +112,13 @@ object FieldHighlight {
             ),
             // 4 柔光：不放大太多，靠大面积柔光提亮
             HighlightPreset(p.names[4], 1.02f, bold = false, p.glow, 0.026f, 120),
-        )
+        ) + if (supportsBackground(style)) {
+            listOf(HighlightPreset("背景高亮", 1f, false, TODAY_CARD_BLUE, 0f, 0))
+        } else emptyList()
     }
 
     fun preset(style: WatermarkStyle, index: Int): HighlightPreset =
-        presets(style)[index.coerceIn(0, PRESET_COUNT - 1)]
+        presets(style).let { it.getOrNull(index) ?: it.first() }
 
     /** 预设默认字号倍率（面板拉杆的初始位置） */
     fun presetScale(style: WatermarkStyle, index: Int): Float = preset(style, index).sizeScale
@@ -112,7 +142,8 @@ object FieldHighlight {
         canvasWidth: Float,
         text: CharSequence,
     ): TextPaint {
-        if (!field.highlight || !isSupported(style)) return base
+        if (!field.highlight || !isSupported(style) ||
+            (field.highlightPreset == BACKGROUND && !supportsBackground(style))) return base
         return apply(
             base = base,
             style = style,
@@ -133,7 +164,8 @@ object FieldHighlight {
         style: WatermarkStyle,
         canvasWidth: Float,
     ): List<Any> {
-        if (!field.highlight || !isSupported(style)) return emptyList()
+        if (!field.highlight || !isSupported(style) ||
+            (field.highlightPreset == BACKGROUND && !supportsBackground(style))) return emptyList()
         val p = preset(style, field.highlightPreset)
         val scale = (if (field.highlightScale > 0f) field.highlightScale else p.sizeScale)
             .coerceIn(1f, maxScale(style))
@@ -193,6 +225,11 @@ object FieldHighlight {
         val scale = (if (scaleOverride > 0f) scaleOverride else p.sizeScale)
             .coerceIn(1f, maxScale(style))
         out.textSize = base.textSize * scale
+        if (presetIndex == BACKGROUND && supportsBackground(style)) {
+            out.clearShadowLayer()
+            out.color = foreground(if (colorOverride == 0L) TODAY_CARD_BLUE else colorOverride)
+            return out
+        }
         if (p.letterSpacing != 0f) out.letterSpacing = p.letterSpacing
         if (p.bold) {
             out.typeface = if (TemplateFonts.enabled(style.layout)) {

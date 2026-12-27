@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · 工程水印相机 · engineering Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.79/engCamera-v0.6.79-393.apk?sha256=62cf876d529e836d50c9d11a2f9beb999dc092f3adbcaaaa19ece007a07c7859">⬇️ 下载安卓版 v0.6.79（Cloudflare 镜像）</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.80/engCamera-v0.6.80-401.apk?sha256=4a0ae7b415a801fc1aa1ab98ac87b767f0dc242e80bf6f66b80c9a659fef91fa">⬇️ 下载安卓版 v0.6.80（Cloudflare 镜像）</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases 备用</a>
   ·
@@ -33,9 +33,11 @@
 
 ---
 
-**v0.6.79 · 393** · 2026-12-27 · [engCamera-v0.6.79-393.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.79/engCamera-v0.6.79-393.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
+**v0.6.80 · 401** · 2026-12-27 · [engCamera-v0.6.80-401.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.80/engCamera-v0.6.80-401.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
 
-## v0.6.79 使用指南
+## v0.6.80 使用指南
+
+**怎样把重点字段放到底部？** 在四款工程模板中编辑备注或自定义文字，打开「字段高亮」，选择第一项「背景高亮」。点「背景颜色」可改色。多行按原顺序置底，相邻同色行共用一块背景。
 
 **大图预览会影响成片清晰度吗？** 拍照确认时显示缩小的预览图。点保存后，应用会分条读取原始 JPEG，在原始分辨率下绘制水印和标注。若原尺寸处理失败，应用会提示并按预览尺寸保存。
 

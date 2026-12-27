@@ -3,6 +3,8 @@ package com.engcamera.data
 /**
  * 内置水印模板库。
  */
+const val TODAY_CARD_BLUE = 0xFF3C6BBB
+
 object TemplatePresets {
     const val WATER_CLOCK_VERIFY = "水印相机已确保时间不可篡改"
 
@@ -86,7 +88,7 @@ object TemplatePresets {
                 copy(
                     maxWidthRatio = 0.525f,
                     cornerRatio = 0.0135f,
-                    titleBgColor = 0xFF6697E4,
+                    titleBgColor = TODAY_CARD_BLUE,
                     titleTextColor = 0xFFFFFFFF,
                     bodyBgColor = 0xFFFFFFFF,
                     bgOpacity = 58,
