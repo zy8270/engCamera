@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · 工程水印相机 · engineering Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.77/engCamera-v0.6.77-389.apk?sha256=dc0386cdbb71051d5781bf46aee6044c806b6867d8a8a0b19987d9e62a7fc8f8">⬇️ 下载安卓版 v0.6.77（Cloudflare 镜像）</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.78/engCamera-v0.6.78-391.apk?sha256=7c2b11590786d058bab1031ad1aec48965c4c39fa0f6402d91ef6562b050156a">⬇️ 下载安卓版 v0.6.78（Cloudflare 镜像）</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases 备用</a>
   ·
@@ -33,9 +33,9 @@
 
 ---
 
-**v0.6.77 · 389** · 2026-12-27 · [engCamera-v0.6.77-389.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.77/engCamera-v0.6.77-389.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
+**v0.6.78 · 391** · 2026-12-27 · [engCamera-v0.6.78-391.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.78/engCamera-v0.6.78-391.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
 
-## v0.6.77 使用指南
+## v0.6.78 使用指南
 
 **怎样使用「水印-打卡」？** 点水印编辑器顶部的预览图，在「巡逻」前面选「水印-打卡」。升级时会保留其他模板的相对顺序。点「验证文字」可以改字或关闭这一行。这行文字可自由编辑，不能证明拍摄时间未被修改。
 

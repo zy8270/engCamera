@@ -382,6 +382,15 @@ class CameraEngine(
     var selectedLensId: String? = null
     var frontCamera: Boolean = false
 
+    // 自动模式保留 null 选择器，界面和跨镜头变焦按实际绑定的镜头定位。
+    val activeBackLensIndex: Int
+        get() {
+            if (frontCamera) return -1
+            val id = runCatching { camera?.cameraInfo?.let { Camera2CameraInfo.from(it).cameraId } }
+                .getOrNull() ?: selectedLensId
+            return backLenses.indexOfFirst { it.cameraId == id }
+        }
+
     fun init(onReady: () -> Unit, onError: (Throwable) -> Unit) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener(
@@ -398,7 +407,7 @@ class CameraEngine(
         )
     }
 
-    /** 枚举后置镜头并标注焦段（0.5×/1×/2×...），默认选最接近 1× 的镜头；失败则降级单镜头 */
+    /** 枚举后置镜头并标注焦段（0.5×/1×/2×...），默认后摄由 CameraX 选择；失败则降级单镜头 */
     private fun enumerateBackLenses() {
         backLenses.clear()
         try {
@@ -415,17 +424,11 @@ class CameraEngine(
             }.sortedBy { it.focal }
             if (raws.isEmpty()) return
 
-            val widest = raws.first().focal
-            val ratios = raws.map { it.focal / widest }
-            var bestIdx = 0
-            var bestDiff = Float.MAX_VALUE
-            ratios.forEachIndexed { i, r ->
-                val d = abs(r - 1f)
-                if (d < bestDiff) {
-                    bestDiff = d
-                    bestIdx = i
-                }
-            }
+            val defaultId = runCatching {
+                selectedLensCameraInfo()?.let { Camera2CameraInfo.from(it).cameraId }
+            }.getOrNull()
+            val reference = raws.firstOrNull { it.id == defaultId } ?: raws.first()
+            val ratios = raws.map { it.focal / reference.focal }
             // 标签去重（v0.6.21）：同一台设备上两个 camera id 焦距相同会得到完全一样的
             // 「2.9×」，面板里无法区分（用户反馈"我的手机上有两个 2.9 倍"）。重复的追加
             // 位次后缀：2.9× / 2.9×·2 / 2.9×·3
@@ -438,7 +441,6 @@ class CameraEngine(
                 val label = if (nth == 1) base else "$base·$nth"
                 backLenses += BackLens(raw.id, label)
             }
-            selectedLensId = raws[bestIdx].id
         } catch (t: Throwable) {
             Log.w(TAG, "enumerateBackLenses failed", t)
             // 枚举失败：不显示焦段按钮，走默认后摄
@@ -501,14 +503,16 @@ class CameraEngine(
         videoMode: Boolean,
         analyzer: ImageAnalysis.Analyzer?,
         force: Boolean = false,
+        previewTimeouts: Int = 0,
     ): Boolean {
         val p = provider ?: return false
         val ratio = frameRatio
         val displayRotation = previewView.display?.rotation ?: android.view.Surface.ROTATION_0
         val viewportRatio = Rational(ratio.portraitWidth, ratio.portraitHeight)
-        val scan = !videoMode && analyzer != null
+        val recovery = previewRecovery(videoMode, previewTimeouts)
+        val scan = !videoMode && analyzer != null && !recovery.skipAnalysis
         val output = if (videoMode) videoQuality.preferenceKey else "photo:${photoQuality?.preferenceKey}"
-        val bindKey = "$frontCamera|$selectedLensId|$output|$ratio|$displayRotation|$scan"
+        val bindKey = "$frontCamera|$selectedLensId|$output|$ratio|$displayRotation|$scan|$recovery"
         if (!force && bindKey == lastBindKey && camera != null) return true
         meteringFactory = previewView.meteringPointFactory
 
@@ -516,7 +520,14 @@ class CameraEngine(
             var analysis: ImageAnalysis? = null
             return try {
                 p.unbindAll()
-                val preview = Preview.Builder().setResolutionSelector(resolution4x3(plan.native4x3)).build()
+                val previewSelector = if (recovery.smallPreview) {
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                        .setResolutionStrategy(ResolutionStrategy(
+                            Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                        )).build()
+                } else resolution4x3(plan.native4x3)
+                val preview = Preview.Builder().setResolutionSelector(previewSelector).build()
                 preview.setSurfaceProvider(previewView.surfaceProvider)
                 val group = UseCaseGroup.Builder().addUseCase(preview)
                 val capture = if (plan.video) null else ImageCapture.Builder()
@@ -556,6 +567,8 @@ class CameraEngine(
                         )
                     }
                 }
+                Log.i(TAG, "bound lens=${selectedLensId ?: if (frontCamera) "front" else "default"} " +
+                    "plan=$plan preview=${preview.resolutionInfo?.resolution} jpeg=${capture?.resolutionInfo?.resolution}")
                 imageCapture = capture
                 videoCapture = video
                 bound
@@ -622,7 +635,7 @@ class CameraEngine(
                 }
 
                 override fun onError(exception: ImageCaptureException) {
-                    exception.printStackTrace()
+                    Log.e(TAG, "JPEG capture failed: ${exception.imageCaptureError}", exception)
                     onResult(false)
                 }
             },

@@ -651,14 +651,17 @@ fun CameraScreen(
                 // 最多再试 2 次；间隔足够宽不搅 HAL（vivo 热身窗口内密集重绑会卡死）
                 var providerReady = false
                 var bindGeneration = 0
-                fun rebindWithWatchdog(attempt: Int) {
+                fun rebindWithWatchdog(attempt: Int, force: Boolean = false) {
                     // 相机挂起中（确认标注/添加水印）：一切重绑请求（init 回调/
                     // 布局监听/模式切换）都不许把相机打开；恢复走 resumeCameraForShooting
                     if (!providerReady || !vm.frameRatioReady || vm.cameraPaused) return
                     val generation = ++bindGeneration
                     // 此闭包比单次重组活得久，切模式和长按录像都要读即时状态。
                     val video = vm.ui.value.videoMode
-                    val bound = engine.bind(previewView, video, vm.barcodeAnalyzer(), force = attempt > 0)
+                    val bound = engine.bind(
+                        previewView, video, vm.barcodeAnalyzer(),
+                        force = force || attempt > 0, previewTimeouts = attempt,
+                    )
                     if (!bound && video && vm.ui.value.canChangeFrameRatio) {
                         // 镜头不支持任何录像组合时恢复拍照会话，避免停留在黑屏的录像页。
                         vm.showToast(I18n.t("录像启动失败"))
@@ -679,6 +682,7 @@ fun CameraScreen(
                                 }
                                 checks++
                                 if (checks >= 3) {
+                                    android.util.Log.w("CameraEngine", "No preview after 1500ms, attempt=$attempt video=$video")
                                     if (attempt < 2) rebindWithWatchdog(attempt + 1)
                                 } else {
                                     check()
@@ -690,9 +694,8 @@ fun CameraScreen(
                     check()
                 }
                 vm.rebind = { rebindWithWatchdog(0) }
-                // 确认标注返回拍摄用的强制重绑通道（attempt=1 首绑即 force，
-                // 绕过 bindKey 去重——unbind 后相机字段未清，普通 rebind 会被跳过）
-                vm.rebindForce = { rebindWithWatchdog(1) }
+                // 恢复画质或从标注返回只强制重绑，不计作预览超时。
+                vm.rebindForce = { rebindWithWatchdog(0, force = true) }
                 // ViewPort 使用选中的比例，布局变化不需要重启相机会话。
                 engine.init(
                     onReady = {

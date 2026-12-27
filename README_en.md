@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.77/engCamera-v0.6.77-389.apk?sha256=dc0386cdbb71051d5781bf46aee6044c806b6867d8a8a0b19987d9e62a7fc8f8">⬇️ Download v0.6.77 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.78/engCamera-v0.6.78-391.apk?sha256=7c2b11590786d058bab1031ad1aec48965c4c39fa0f6402d91ef6562b050156a">⬇️ Download v0.6.78 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -16,9 +16,9 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.77 · 389** · 2026-12-27 · [engCamera-v0.6.77-389.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.77/engCamera-v0.6.77-389.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.78 · 391** · 2026-12-27 · [engCamera-v0.6.78-391.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.78/engCamera-v0.6.78-391.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.77
+## Using v0.6.78
 
 **Choose Watermark Clock-in** in the template picker just before Patrol. Upgrading keeps the other templates in their previous relative order. You can edit or hide the verification line. This editable caption cannot certify when a photo was taken.
 

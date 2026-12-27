@@ -654,7 +654,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         _ui.update { s ->
             s.copy(
                 lensLabels = e.backLenses.map { it.label },
-                lensIndex = e.backLenses.indexOfFirst { it.cameraId == e.selectedLensId }.coerceAtLeast(0),
+                lensIndex = e.activeBackLensIndex.coerceAtLeast(0),
                 frontCamera = e.frontCamera,
                 videoQualities = qualities,
                 videoQualityIndex = currentIdx,
@@ -752,7 +752,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         if (!locked && e != null && factor < 1f &&
             _ui.value.zoomRatio <= _ui.value.zoomMin + 0.01f && !e.frontCamera
         ) {
-            val idx = e.backLenses.indexOfFirst { it.cameraId == e.selectedLensId }
+            val idx = e.activeBackLensIndex
             val now = android.os.SystemClock.elapsedRealtime()
             if (idx > 0 && now - lastWiderSwitchAt > 600) {
                 lastWiderSwitchAt = now
@@ -1586,7 +1586,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                     _ui.update { it.copy(capturing = false) }
                     _mediaVersion.value += 1
                 } catch (t: Throwable) {
-                    t.printStackTrace()
+                    Log.e("CameraVM", "Photo processing or save failed", t)
                     file.delete()
                     _ui.update { it.copy(capturing = false, toast = I18n.t("保存失败：{msg}").replace("{msg}", t.message ?: "")) }
                 }
@@ -1604,11 +1604,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     private fun decodeUpright(tempFile: File, mirror: Boolean = false): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(tempFile.absolutePath, bounds)
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= MAX_SIDE || bounds.outHeight / (sample * 2) >= MAX_SIDE) {
-            sample *= 2
+        val sample = photoSampleSize(bounds.outWidth, bounds.outHeight, Runtime.getRuntime().maxMemory())
+        Log.i("CameraVM", "JPEG ${bounds.outWidth}x${bounds.outHeight} sample=$sample")
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inMutable = true
         }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         val src = BitmapFactory.decodeFile(tempFile.absolutePath, opts)
             ?: error(I18n.t("照片解码失败"))
         val deg = MediaSaver.exifDegrees(tempFile.absolutePath)
@@ -1786,9 +1787,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     /** 快拍、确认和相册图片共用。原图只读，返回值归保存调用者所有。 */
     private fun renderPhoto(
         photo: Bitmap, state: WatermarkState, values: DynamicValues, frameRotation: Int, fs: FullScreenWatermark,
+        reusePhoto: Boolean = false,
     ): Bitmap {
         if (state.photoFooter) return PhotoFooter.append(photo, state, values, fs)
-        val out = photo.copy(Bitmap.Config.ARGB_8888, true)
+        val out = if (reusePhoto && photo.isMutable && photo.config == Bitmap.Config.ARGB_8888) {
+            photo
+        } else photo.copy(Bitmap.Config.ARGB_8888, true)
         WatermarkRenderer.drawOnCanvas(
             Canvas(out), photo.width, photo.height, state, values, state.rotationDeg, frameRotation,
             backdrop = photo, gravityAnchor = true, antiFakeCode = antiFakeCodeFor(state, photo, values),
@@ -1961,14 +1965,18 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         val takenAt = System.currentTimeMillis()
         val pName = currentProjectName()
         try {
-            val out = renderPhoto(upright, effective, capturedValues, frameRotation, fs)
+            // 仅直接保存且不再需要原图时原地绘制。玻璃模板须读取未叠加的背景。
+            val saveOriginal = container.repository.saveOriginal.value
+            val reuse = !saveOriginal && !(fs.enabled && fs.keepCleanCopy) &&
+                effective.style.layout != "LIQUID_GLASS"
+            val out = renderPhoto(upright, effective, capturedValues, frameRotation, fs, reusePhoto = reuse)
             try {
-                if (container.repository.saveOriginal.value) {
+                if (saveOriginal) {
                     runCatching { MediaSaver.saveBitmap(context, upright, takenAt, treeUri = saveTreeUri(), projectName = pName) }
                 }
                 MediaSaver.saveBitmap(context, out, takenAt + 1000, treeUri = saveTreeUri(), projectName = pName)
             } finally {
-                out.recycle()
+                if (out !== upright) out.recycle()
             }
             if (fs.enabled && fs.keepCleanCopy) {
                 val clean = renderPhoto(upright, effective, capturedValues, frameRotation, fs.copy(enabled = false))
