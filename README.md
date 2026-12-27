@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · 工程水印相机 · engineering Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.75/engCamera-v0.6.75-382.apk?sha256=e64477a0157c7c2055d21029890fab948717d87af0f0d78f09924f0391c7b980">⬇️ 下载安卓版 v0.6.75（Cloudflare 镜像）</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.76/engCamera-v0.6.76-386.apk?sha256=c7737286e5afb7f70bedbe32c7c511123aefcd13493611d3e0df62f9be7f1467">⬇️ 下载安卓版 v0.6.76（Cloudflare 镜像）</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases 备用</a>
   ·
@@ -33,9 +33,19 @@
 
 ---
 
-**v0.6.75 · 382** · 2026-12-27 · [engCamera-v0.6.75-382.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.75/engCamera-v0.6.75-382.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
+**v0.6.76 · 386** · 2026-12-27 · [engCamera-v0.6.76-386.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.76/engCamera-v0.6.76-386.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
 
-## v0.6.75 使用指南
+## v0.6.76 使用指南
+
+**想给照片或视频改名？** 在相册里选中文件，点底部「重命名」。单选时直接修改原名，批量时可预览前两个结果。输入 `巡检_{time}_{num}` 可生成 `巡检_20261227_093015_001.jpg`。保存时保留各文件原有的扩展名。
+
+- `{num}` 按选择顺序从 001 递增。省略所有占位符时会自动补上 `{num}`。
+- `{time}` 取拍摄时间，缺失时用入库时间。遇到同一秒拍摄的照片，可以加上 `{num}` 区分。
+- 同一目录中已有同名文件，或同一批生成了重复名称时，会提示冲突文件名，修改后再提交。更改工程照片的文件名可能影响工程筛选。
+
+**标注时手指挡住画面？** 在拍照确认页单指按住照片，方形放大镜会跟随手指，显示触点附近的 2 倍画面。靠近顶部时窗口移到下方。松手或双指缩放时窗口隐藏，保存的照片里不会出现放大镜。
+
+**想修改长文件名的开头？** 把光标拖向输入框左边缘，前面的文字会逐渐显示。向右拖可返回末尾。工程名、搜索框和水印文字也支持这种操作。
 
 **想换右下角的图片？** 打开「品牌角标」→「选择图片」，点选在线角标，或点「选择本地」从相册导入。在线角标无法加载时会暂时显示文字角标。
 

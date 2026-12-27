@@ -1,5 +1,6 @@
 package com.engcamera.editor
 
+import com.engcamera.ui.ScrollingTextField
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
@@ -1392,7 +1393,7 @@ private fun AntiFakeDialog(
                         // 若抽屉还开着就会出现"没有入口却显示着输入框"的错乱状态
                         Disclosure(textExpanded && badgeFile.isBlank()) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedTextField(
+                                ScrollingTextField(
                                     value = badgeLine1,
                                     onValueChange = onLine1Change,
                                     label = { Text(I18n.t("第一行（默认：{d}）").replace("{d}", com.engcamera.util.BottomMarks.DEFAULT_LINE1)) },
@@ -1400,7 +1401,7 @@ private fun AntiFakeDialog(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                OutlinedTextField(
+                                ScrollingTextField(
                                     value = badgeLine2,
                                     onValueChange = onLine2Change,
                                     label = { Text(I18n.t("第二行（默认：{d}）").replace("{d}", com.engcamera.util.BottomMarks.DEFAULT_LINE2)) },
@@ -1408,7 +1409,7 @@ private fun AntiFakeDialog(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                OutlinedTextField(
+                                ScrollingTextField(
                                     value = badgePill,
                                     onValueChange = onPillChange,
                                     label = { Text(I18n.t("角标文字（默认：{d}）").replace("{d}", com.engcamera.util.BottomMarks.DEFAULT_PILL)) },

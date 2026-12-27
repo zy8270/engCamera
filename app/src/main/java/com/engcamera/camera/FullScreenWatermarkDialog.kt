@@ -1,5 +1,6 @@
 package com.engcamera.camera
 
+import com.engcamera.ui.ScrollingTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
@@ -194,7 +195,7 @@ fun FullScreenWatermarkDialog(
                 }
 
                 // ---------- ③ 文字 ----------
-                OutlinedTextField(
+                ScrollingTextField(
                     value = draft.text,
                     onValueChange = { draft = draft.copy(text = it) },
                     label = { Text(I18n.t("文字")) },

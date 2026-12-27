@@ -1,5 +1,6 @@
 package com.engcamera.editor
 
+import com.engcamera.ui.ScrollingTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -121,7 +122,7 @@ internal fun FieldHistory(items: List<String>, onSelect: (String) -> Unit) {
 /** 把辅助操作放在标签右侧，正文使用完整行宽。 */
 @Composable
 internal fun FieldLabelInput(label: String, change: (String) -> Unit, modifier: Modifier = Modifier) {
-    OutlinedTextField(
+    ScrollingTextField(
         value = label, onValueChange = change, label = { Text(I18n.t("标签")) },
         singleLine = true, modifier = modifier, shape = RoundedCornerShape(12.dp),
         textStyle = MaterialTheme.typography.bodyMedium,

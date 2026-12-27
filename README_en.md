@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.75/engCamera-v0.6.75-382.apk?sha256=e64477a0157c7c2055d21029890fab948717d87af0f0d78f09924f0391c7b980">⬇️ Download v0.6.75 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.76/engCamera-v0.6.76-386.apk?sha256=c7737286e5afb7f70bedbe32c7c511123aefcd13493611d3e0df62f9be7f1467">⬇️ Download v0.6.76 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -16,9 +16,19 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.75 · 382** · 2026-12-27 · [engCamera-v0.6.75-382.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.75/engCamera-v0.6.75-382.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.76 · 386** · 2026-12-27 · [engCamera-v0.6.76-386.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.76/engCamera-v0.6.76-386.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.75
+## Using v0.6.76
+
+**Renaming photos or videos?** Select files in the gallery and tap **Rename**. Edit the original name for one file or preview the first two names in a batch. For example, `Site_{time}_{num}` produces `Site_20261227_093015_001.jpg`. Each file keeps its extension.
+
+- `{num}` starts at 001 in selection order. The app appends it if you omit both placeholders.
+- `{time}` uses capture time or, if unavailable, the time the file was added. Include `{num}` to distinguish photos taken in the same second.
+- If a name conflicts with another file in the folder or batch, edit the name shown in the warning and try again. Renaming can affect project filters.
+
+**Is your finger covering an annotation?** Press and drag on the photo confirmation screen. A square magnifier shows the area under your finger at 2× and moves below your finger near the top edge. It disappears when you lift your finger or pinch to zoom. It stays out of saved photos.
+
+**Editing a long name?** Drag the cursor toward either edge to scroll through file names, project names, searches and watermark text.
 
 **Want to change the bottom-right badge?** Open **Brand badge → Select image** and pick an online badge or tap **Choose from device**. If the online badge is unavailable, the app temporarily displays a text badge.
 

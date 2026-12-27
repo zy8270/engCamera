@@ -1,5 +1,6 @@
 package com.engcamera.gallery
 
+import com.engcamera.ui.ScrollingTextField
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -129,6 +130,7 @@ internal enum class GalleryAction(val title: String, val icon: ImageVector) {
     SHARE("分享", Icons.Default.Share),
     MARK("加水印", Icons.Default.Edit),
     COLLAGE("拼图", Icons.Default.GridView),
+    RENAME("重命名", Icons.Default.DriveFileRenameOutline),
     DELETE("删除", Icons.Default.DeleteOutline),
     MORE("更多", Icons.Default.MoreHoriz),
     EXPORT("按工程和日期导出", Icons.Default.DriveFolderUpload),
@@ -163,6 +165,7 @@ internal fun GalleryContent(
     var projects by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf<MediaEntry?>(null) }
     var more by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
+    var renameItems by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
     var confirmDelete by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var pendingWrite by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var pendingExport by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
@@ -187,6 +190,21 @@ internal fun GalleryContent(
         if (more.any { it.uri !in page.positions }) more = emptyList()
     }
     LaunchedEffect(page.filter) { if (page.cells > 0) grid.scrollToItem(0) }
+    val renameGrant = rememberLauncherForActivityResult(StartIntentSenderForResult()) {
+        vm.resumeRename(it.resultCode == Activity.RESULT_OK)
+    }
+    val renameLegacy = rememberLauncherForActivityResult(RequestPermission()) { vm.resumeRename(it) }
+    LaunchedEffect(state.renamePermission) {
+        val request = state.renamePermission ?: return@LaunchedEffect
+        vm.permissionLaunched()
+        try {
+            if (request.sender != null)
+                renameGrant.launch(IntentSenderRequest.Builder(request.sender).build())
+            else renameLegacy.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } catch (_: Exception) {
+            vm.resumeRename(false)
+        }
+    }
     val deleteLauncher =
         rememberLauncherForActivityResult(StartIntentSenderForResult()) {
             // 取消时保留当前筛选、大图和勾选结果。
@@ -211,6 +229,7 @@ internal fun GalleryContent(
         val uris = items.map { it.uri }
         try {
             when (action) {
+                GalleryAction.RENAME -> renameItems = items
                 GalleryAction.MORE -> more = items
                 GalleryAction.DETAILS -> details = items.single()
                 GalleryAction.OPEN -> openSystem(context, items.single())
@@ -473,6 +492,11 @@ internal fun GalleryContent(
             confirmButton = { TextButton({ details = null }) { Text(I18n.t("完成")) } },
         )
     }
+    if (renameItems.isNotEmpty())
+        RenameDialog(renameItems, { renameItems = emptyList() }) { files ->
+            vm.rename(files)
+            renameItems = emptyList()
+        }
     if (confirmDelete.isNotEmpty())
         AlertDialog(
             onDismissRequest = { confirmDelete = emptyList() },
@@ -606,7 +630,7 @@ private fun ProjectPicker(page: Album, close: () -> Unit, choose: (String?) -> U
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (page.projects.size > 6)
-            OutlinedTextField(
+            ScrollingTextField(
                 search,
                 { search = it },
                 singleLine = true,
@@ -679,6 +703,7 @@ internal fun GalleryActions(
                     GalleryAction.SHARE,
                     GalleryAction.MARK,
                     GalleryAction.COLLAGE,
+                    GalleryAction.RENAME,
                     GalleryAction.DELETE,
                     GalleryAction.MORE,
                 )) {

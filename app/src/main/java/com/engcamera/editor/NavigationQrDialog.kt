@@ -1,5 +1,6 @@
 package com.engcamera.editor
 
+import com.engcamera.ui.ScrollingTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -124,9 +125,9 @@ internal fun NavigationQrDialog(
                 QrColorPalette(style.color) { style = style.copy(color = it) }
                 val caption = style.caption
                 val count = caption.codePointCount(0, caption.length)
-                OutlinedTextField(
+                ScrollingTextField(
                     value = caption,
-                    onValueChange = { style = style.copy(caption = qrCaptionInput(it)) },
+                    onValueChange = { style = style.copy(caption = it) }, filter = ::qrCaptionInput,
                     label = { Text(I18n.t("文字")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -141,7 +142,7 @@ internal fun NavigationQrDialog(
                         }
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+                    onKeyboardAction = { focus.clearFocus() },
                 )
             }
         },

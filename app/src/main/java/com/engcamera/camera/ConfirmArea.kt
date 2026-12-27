@@ -276,6 +276,7 @@ internal fun AnnotationFrame(
             Box(
                 Modifier
                     .fillMaxSize()
+                    .then(if (fitFrameToPhoto) Modifier.annotationMagnifier() else Modifier)
                     .graphicsLayer {
                         scaleX = zoom
                         scaleY = zoom

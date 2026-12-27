@@ -1,5 +1,6 @@
 package com.engcamera.projectgroup
 
+import com.engcamera.ui.ScrollingTextField
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -264,7 +265,7 @@ fun ProjectGroupSelector(
                 onDismissRequest = { showRename = false },
                 title = { Text(I18n.t("重命名工程")) },
                 text = {
-                    OutlinedTextField(
+                    ScrollingTextField(
                         value = name,
                         onValueChange = { name = it },
                         label = { Text(I18n.t("工程名")) },
@@ -332,7 +333,7 @@ fun ProjectGroupSelector(
                     Column {
                         Text(I18n.t("将复制当前工程的水印内容，可在切换后修改。"))
                         Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
+                        ScrollingTextField(
                             value = name,
                             onValueChange = { name = it },
                             label = { Text(I18n.t("工程名")) },

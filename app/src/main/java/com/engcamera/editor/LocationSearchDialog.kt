@@ -1,5 +1,6 @@
 package com.engcamera.editor
 
+import com.engcamera.ui.ScrollingTextField
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -217,7 +218,7 @@ fun LocationSearchDialog(
                     }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
+                    ScrollingTextField(
                         value = input,
                         onValueChange = { input = it },
                         placeholder = {
@@ -235,7 +236,7 @@ fun LocationSearchDialog(
                         singleLine = true,
                         modifier = Modifier.weight(1f).onFocusChanged { focused = it.isFocused },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { submit() }),
+                        onKeyboardAction = { submit() },
                     )
                     Spacer(Modifier.width(6.dp))
                     FilledIconButton(onClick = { submit() }, enabled = query.isNotEmpty()) {

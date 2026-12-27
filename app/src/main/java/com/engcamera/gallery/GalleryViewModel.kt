@@ -2,6 +2,8 @@ package com.engcamera.gallery
 
 import android.app.Application
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.engcamera.EngCameraApp
@@ -16,6 +18,7 @@ internal data class GalleryState(
     val error: Boolean = false,
     val selecting: Boolean = false,
     val selected: Set<Uri> = emptySet(),
+    val renamePermission: RenamePermission? = null,
     val toast: String? = null,
     val copying: Pair<Int, Int>? = null,
 ) {
@@ -130,6 +133,64 @@ internal class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun message(text: String?) = _state.update { it.copy(toast = text) }
 
+    private var renameJob: Job? = null
+    private var grant: CompletableDeferred<Boolean>? = null
+
+    fun permissionLaunched() = _state.update { it.copy(renamePermission = null) }
+
+    fun resumeRename(ok: Boolean) {
+        grant?.complete(ok)
+    }
+
+    private suspend fun awaitGrant(request: RenamePermission): Boolean {
+        val result = CompletableDeferred<Boolean>()
+        grant = result
+        _state.update { it.copy(renamePermission = request) }
+        return try { result.await() } finally { grant = null }
+    }
+
+    fun rename(files: List<RenameFile>) {
+        if (renameJob?.isActive == true) return
+        val app = getApplication<Application>()
+        renameJob = viewModelScope.launch {
+            var count = 0
+            try {
+                if (Build.VERSION.SDK_INT < 29 &&
+                    app.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                    !awaitGrant(RenamePermission(null))) return@launch
+
+                for ((index, file) in files.withIndex()) {
+                    suspend fun write() = withContext(Dispatchers.IO) { file.applyTo(app) }
+                    val ok = try {
+                        write()
+                    } catch (e: SecurityException) {
+                        val sender = when {
+                            Build.VERSION.SDK_INT >= 30 -> MediaStore.createWriteRequest(
+                                app.contentResolver, files.drop(index).take(2000).map { it.item.uri }
+                            ).intentSender
+                            Build.VERSION.SDK_INT == 29 && e is android.app.RecoverableSecurityException ->
+                                e.userAction.actionIntent.intentSender
+                            else -> throw e
+                        }
+                        if (!awaitGrant(RenamePermission(sender))) break
+                        write()
+                    }
+                    if (ok) count++
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Report partial completion even if a provider stops the batch.
+            } finally {
+                if (count == files.size) clearSelection()
+                message(if (count == files.size) I18n.t("重命名完成") else
+                    I18n.t("有 {n} 项未按指定名称重命名，请检查权限或重名文件")
+                        .replace("{n}", (files.size - count).toString()))
+                refresh(galleryAccess(app), force = true)
+            }
+        }
+    }
     fun deleteDirect(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {

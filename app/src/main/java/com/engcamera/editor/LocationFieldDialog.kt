@@ -1,5 +1,6 @@
 package com.engcamera.editor
 
+import com.engcamera.ui.ScrollingTextField
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -152,7 +153,7 @@ internal fun LocationFieldDialog(
                         style = MaterialTheme.typography.bodySmall)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    ScrollingTextField(
                         value = draft.label, onValueChange = { draft = draft.copy(label = it) },
                         label = { Text(I18n.t("标签")) }, singleLine = true,
                         modifier = Modifier.width(78.dp), shape = RoundedCornerShape(12.dp),
@@ -375,7 +376,7 @@ private fun CoordinateEntry(
     action: ImeAction,
     onValue: (String) -> Unit,
 ) {
-    OutlinedTextField(
+    ScrollingTextField(
         value = value, onValueChange = onValue,
         modifier = Modifier.fillMaxWidth(), singleLine = true,
         label = { Text(label) }, isError = invalid && value.isNotBlank(),

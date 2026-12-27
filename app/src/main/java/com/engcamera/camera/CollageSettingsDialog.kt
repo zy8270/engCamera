@@ -1,5 +1,6 @@
 package com.engcamera.camera
 
+import com.engcamera.ui.ScrollingTextField
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -274,7 +275,7 @@ private fun CollageFields(settings: CollageSettings, onChange: (CollageSettings)
     if (template.hasHeader) {
         key(template) {
             val defaultTitle = CollageSettings.defaultTitleOf(template)
-            OutlinedTextField(
+            ScrollingTextField(
                 value = settings.titles[template.id] ?: defaultTitle,
                 onValueChange = { onChange(settings.copy(titles = settings.titles + (template.id to it))) },
                 label = { Text(I18n.t("大标题")) }, placeholder = { Text(defaultTitle) },
@@ -309,7 +310,7 @@ private fun CollageFields(settings: CollageSettings, onChange: (CollageSettings)
     }
     fields.filter { !it.auto && settings.enabledOf(it) }.forEach { def ->
         key(def.key) {
-            OutlinedTextField(
+            ScrollingTextField(
                 value = settings.valueOf(def),
                 onValueChange = { onChange(settings.copy(fieldValues = settings.fieldValues + (def.key to it))) },
                 singleLine = def.key != "note", maxLines = if (def.key == "note") 4 else 1,

@@ -1,5 +1,6 @@
 package com.engcamera.editor
 
+import com.engcamera.ui.ScrollingTextField
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -218,7 +219,7 @@ fun AddFieldDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (img == null) {
                     if (saving) Text(I18n.t("正在读取图片…"), style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(
+                    ScrollingTextField(
                         value = label, onValueChange = { label = it },
                         label = { Text(I18n.t("标签")) }, placeholder = { Text(I18n.t("备注")) },
                         textStyle = MaterialTheme.typography.bodyMedium, shape = RoundedCornerShape(12.dp),
