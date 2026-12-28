@@ -59,6 +59,7 @@ import com.engcamera.data.WatermarkField
 import com.engcamera.data.WatermarkState
 import com.engcamera.data.WatermarkTemplate
 import com.engcamera.ui.theme.ChromeScrim
+import com.engcamera.ui.theme.GeometricPatternBackground
 import com.engcamera.ui.ReorderableGrid
 import kotlin.math.roundToInt
 import com.engcamera.i18n.I18n
@@ -288,7 +289,6 @@ private fun TemplateCard(
                 .fillMaxWidth()
                 .aspectRatio(1.25f)
                 .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surface)
                 .border(
                     width = if (selected || lifted) 2.dp else 1.dp,
                     color = if (selected || lifted) {
@@ -299,6 +299,7 @@ private fun TemplateCard(
                     shape = RoundedCornerShape(12.dp),
                 ),
         ) {
+            GeometricPatternBackground(Modifier.fillMaxSize(), thumbnail = true)
             TemplateThumb(template, Modifier.fillMaxSize().padding(5.dp))
             if (selected) {
                 Box(

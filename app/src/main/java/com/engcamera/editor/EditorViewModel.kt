@@ -310,6 +310,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app),
                 // v0.6.16 品牌 logo 容器大小（占水印块宽；渲染侧再钳 ≤0.5）
                 "logoSize" -> s.style.copy(logoSize = value.coerceIn(0.08f, 0.5f))
                 // v0.6.17 水印整体透明度（所有模板通用，10~100%）
+                "watermarkScale" -> s.style.copy(watermarkScale = value.toInt().coerceIn(50, 150))
                 "overallOpacity" -> s.style.copy(overallOpacity = value.toInt().coerceIn(10, 100))
                 // v0.6.62 今日·打卡2 备注字号（占画面宽比例）
                 "noteFontSize" -> s.style.copy(noteFontSize = value.coerceIn(0.02f, 0.08f))

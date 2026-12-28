@@ -125,7 +125,7 @@ object VideoWatermarker {
         val rotBase = state.rotationDeg + frameRotationDeg
         // 录像中旋转同步（用户拍板 2026-10-16）：视频帧方向固定为开录时刻，预览水印随
         // 重力动——按「当时 roll − 开录 roll」把重力锚点旋回视频系；文字角度只在重力
-        // 跟随开启时补 delta（关闭时文字屏系固定，视频系也固定）。锚点恒重力系照转。
+        // 跟随开启时补 delta（关闭时文字屏系固定，视频系也固定）。关闭时锚点也固定在开录画面。
         val startRoll = rollTimeline.firstOrNull()?.second ?: 0
         fun rollAt(atMs: Long): Int {
             var r = startRoll
@@ -134,7 +134,7 @@ object VideoWatermarker {
             }
             return r
         }
-        val hasRotation = rollTimeline.size > 1
+        val hasRotation = state.followGravity && rollTimeline.size > 1
         fun stateAt(atMs: Long): WatermarkState {
             if (!hasRotation) return state
             val delta = ((rollAt(atMs) - startRoll) % 360 + 360) % 360
@@ -147,7 +147,7 @@ object VideoWatermarker {
             )
         }
         fun rotAt(atMs: Long): Float =
-            if (hasRotation && state.followGravity) {
+            if (hasRotation) {
                 rotBase + ((rollAt(atMs) - startRoll) % 360)
             } else {
                 rotBase
@@ -174,7 +174,7 @@ object VideoWatermarker {
                     // 玻璃卡宽度依赖时间文字，几何必须与文字层用同一份流动值算
                     val (st, dyn) = frameAt(elapsedMs)
                     geoCache[sec] = WatermarkRenderer.liquidGlassGeometry(
-                        st, width, height, dyn, rotAt(rollTimeOf(elapsedMs)),
+                        st, width, height, dyn, rotAt(rollTimeOf(elapsedMs)), frameRotationDeg,
                     )
                 }
                 return geoCache[sec]
@@ -185,6 +185,7 @@ object VideoWatermarker {
             val overlay = TimedWatermarkOverlay(
                 width, height, dynamic, startEpochMs, flow,
                 stateAt = ::stateAt, rotAt = ::rotAt,
+                fixedFrameRotation = if (state.followGravity) 0 else frameRotationDeg,
             )
             val glEffects = buildList<androidx.media3.effect.GlEffect> {
                 // 顺序即执行顺序：先玻璃折射（改写帧），再叠文字层
@@ -213,6 +214,7 @@ object VideoWatermarker {
         private val flow: TimeFlow?,
         private val stateAt: (Long) -> WatermarkState,
         private val rotAt: (Long) -> Float,
+        private val fixedFrameRotation: Int = 0,
     ) : BitmapOverlay() {
 
         private val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
@@ -253,7 +255,7 @@ object VideoWatermarker {
                 ?: (st to dynamic.copy(time = fmt.format(Date(shownMs))))
             WatermarkRenderer.drawOnCanvas(
                 canvas, frameW, frameH,
-                stForDraw, dynForDraw, rotAt(atMs), 0,
+                stForDraw, dynForDraw, rotAt(atMs) - fixedFrameRotation, fixedFrameRotation,
                 gravityAnchor = true, // 视频显示系（开录时刻）=重力系，锚点经时间线旋回
                 skipGlassCard = true, // 玻璃由 GlassFrameEffect 在 GPU 上处理
             )

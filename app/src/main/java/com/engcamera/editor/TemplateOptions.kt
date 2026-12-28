@@ -147,6 +147,7 @@ fun TemplateOptionsCard(
                             if (photoFooter) null else index, style.overallOpacity,
                             { onAnchor(it % 3 / 2f, it / 3 / 2f) },
                             onPhotoFooter, { onScalar("overallOpacity", it.toFloat()) },
+                            style.watermarkScale, { onScalar("watermarkScale", it.toFloat()) },
                         )
                     }
                 }
@@ -203,6 +204,8 @@ private fun PositionOptions(
     onGrid: (Int) -> Unit,
     onFooter: () -> Unit,
     onOpacity: (Int) -> Unit,
+    scale: Int,
+    onScale: (Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -211,12 +214,12 @@ private fun PositionOptions(
             if (stacked) {
                 Column {
                     PositionGrid(selected, onGrid, Modifier.fillMaxWidth())
-                    OpacityControl(opacity, onOpacity, Modifier.fillMaxWidth())
+                    PositionSliders(opacity, onOpacity, scale, onScale, Modifier.fillMaxWidth())
                 }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     PositionGrid(selected, onGrid, Modifier.width(146.dp))
-                    OpacityControl(opacity, onOpacity, Modifier.weight(1f))
+                    PositionSliders(opacity, onOpacity, scale, onScale, Modifier.weight(1f))
                 }
             }
         }
@@ -244,30 +247,41 @@ private fun PositionOptions(
 }
 
 @Composable
-private fun OpacityControl(value: Int, onChange: (Int) -> Unit, modifier: Modifier) {
+private fun PositionSliders(opacity: Int, onOpacity: (Int) -> Unit, scale: Int, onScale: (Int) -> Unit, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PercentControl(I18n.t("不透明度"), opacity, onOpacity, 10f..100f, listOf(50, 75, 100))
+        PercentControl(I18n.t("水印缩放"), scale, onScale, 50f..150f, listOf(50, 100, 150))
+    }
+}
+
+@Composable
+private fun PercentControl(label: String, value: Int, onChange: (Int) -> Unit,
+                           range: ClosedFloatingPointRange<Float>, presets: List<Int>) {
     val colors = MaterialTheme.colorScheme
-    val label = I18n.t("不透明度")
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text("$value%", color = colors.primary, style = MaterialTheme.typography.titleMedium,
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            Text("$value%", color = colors.primary, style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold)
         }
         DotSlider(
-            value = value.toFloat().coerceIn(10f, 100f),
+            value = value.toFloat().coerceIn(range),
             onValueChange = { if (it.roundToInt() != value) onChange(it.roundToInt()) },
-            valueRange = 10f..100f,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label; stateDescription = "$value%" },
+            valueRange = range,
+            modifier = Modifier.fillMaxWidth().height(26.dp).semantics { contentDescription = label; stateDescription = "$value%" },
         )
-        Row(Modifier.fillMaxWidth().selectableGroup()) {
-            listOf(50, 75, 100).forEach { level ->
+        Row(
+            Modifier.fillMaxWidth().selectableGroup()
+                .background(colors.surfaceContainerHigh, RoundedCornerShape(8.dp)).padding(2.dp),
+        ) {
+            presets.forEach { level ->
                 Box(
-                    Modifier.weight(1f).selectable(value == level, role = Role.RadioButton) { onChange(level) }
-                        .padding(horizontal = 2.dp, vertical = 4.dp).heightIn(min = 36.dp)
-                        .background(if (level == value) colors.primaryContainer else colors.surfaceContainerLowest, RoundedCornerShape(9.dp)),
+                    Modifier.weight(1f).heightIn(min = 20.dp).clip(RoundedCornerShape(6.dp))
+                        .background(if (level == value) colors.primary else Color.Transparent)
+                        .selectable(value == level, role = Role.RadioButton) { onChange(level) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("$level%", color = if (level == value) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    Text("$level%", color = if (level == value) colors.onPrimary else colors.onSurfaceVariant,
                         style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
             }

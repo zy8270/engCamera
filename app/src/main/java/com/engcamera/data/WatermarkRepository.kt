@@ -67,6 +67,7 @@ class WatermarkRepository(private val context: Context) {
     private val annotationToolKey = intPreferencesKey("annotation_tool")
     // 标注文字模板记忆（v0.6.43，用户需求 2026-11-23）：模板 + 文字色 + 背景色
     private val textTemplateKey = stringPreferencesKey("annotation_text_template")
+    private val galleryFolderKey = booleanPreferencesKey("gallery_save_folder_only")
     private val saveTreeUriKey = stringPreferencesKey("save_tree_uri")
     private val saveTreeNameKey = stringPreferencesKey("save_tree_name")
     private val defaultZoomKey = floatPreferencesKey("default_zoom_ratio")
@@ -248,6 +249,8 @@ class WatermarkRepository(private val context: Context) {
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
     /** 自定义文件保存目录（SAF tree）：null = 默认 DCIM/Camera */
+    private val _galleryFolderOnly = MutableStateFlow(false)
+    val galleryFolderOnly = _galleryFolderOnly.asStateFlow()
     private val _saveTree = MutableStateFlow<Pair<Uri, String>?>(null)
     val saveTree: StateFlow<Pair<Uri, String>?> = _saveTree.asStateFlow()
 
@@ -377,6 +380,7 @@ class WatermarkRepository(private val context: Context) {
             _themeMode.value = context.appDataStore.data.first()[themeModeKey]
                 ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM
+            _galleryFolderOnly.value = context.appDataStore.data.first()[galleryFolderKey] ?: false
             val savedTreeUri = context.appDataStore.data.first()[saveTreeUriKey]
             if (savedTreeUri != null) {
                 _saveTree.value = android.net.Uri.parse(savedTreeUri) to
@@ -1330,6 +1334,14 @@ class WatermarkRepository(private val context: Context) {
     }
 
     /** 设置自定义文件保存目录（SAF tree）；uri=null 恢复默认 DCIM/Camera */
+    fun setGalleryFolderOnly(enabled: Boolean) {
+        _galleryFolderOnly.value = enabled
+        scope.launch { context.appDataStore.edit { it[galleryFolderKey] = enabled } }
+    }
+
+    fun galleryFolder() = if (galleryFolderOnly.value)
+        com.engcamera.util.MediaSaver.saveFolder(saveTree.value?.first) else null
+
     fun setSaveTree(uri: Uri?, name: String?) {
         _saveTree.value = if (uri != null) uri to (name ?: "所选目录") else null
         scope.launch {

@@ -75,9 +75,10 @@ internal class GalleryIndex(
     private var cached: List<MediaEntry> = emptyList()
     private val mutex = Mutex()
 
-    suspend fun load(access: GalleryAccess, force: Boolean): List<MediaEntry> =
+    suspend fun load(access: GalleryAccess, force: Boolean, folder: MediaSaver.SaveFolder? = null): List<MediaEntry> =
         mutex.withLock {
-            val now = if (access.full) readStamp() else null
+            // 限定目录时直接查询，避免全库增量扫描及跨目录缓存。
+            val now = if (access.full && folder == null) readStamp() else null
             val previous = stamp
             if (!force && now != null && previous == now) return@withLock cached
             val result = ArrayList<MediaEntry>()
@@ -87,7 +88,7 @@ internal class GalleryIndex(
                 if (!access.canQuery(video)) continue
                 try {
                     val rows =
-                        if (now == null) MediaSaver.readCollection(context, video)
+                        if (now == null) MediaSaver.readCollection(context, video, folder = folder)
                         else
                             try {
                                 if (

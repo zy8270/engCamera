@@ -1,5 +1,6 @@
 package com.engcamera.camera
 
+import com.engcamera.watermark.rotateImageAnchor
 import com.engcamera.data.DynamicValues
 import com.engcamera.data.ProjectGroupEntry
 import com.engcamera.data.ProjectGroups
@@ -23,10 +24,14 @@ data class PhotoConfirmation(
         val pose = if (project.id == originalProjectId) original else project.state
         // 从图外返回九宫格时，使用本次点选的位置，不能还原快门时隐藏的旧锚点。
         val position = if (pose.photoFooter && !project.state.photoFooter) project.state else pose
+        // 拖动结果保存在照片坐标系，切换工程时转换回对应的锚点坐标系。
+        val anchor = draggedAnchor?.let { (x, y) ->
+            if (pose.followGravity) x to y else rotateImageAnchor(x, y, -frameRotation.toFloat())
+        }
         return project.copy(
             state = project.state.copy(
-                anchorX = draggedAnchor?.first ?: position.anchorX,
-                anchorY = draggedAnchor?.second ?: position.anchorY,
+                anchorX = anchor?.first ?: position.anchorX,
+                anchorY = anchor?.second ?: position.anchorY,
                 rotationDeg = if (pose.followGravity) roll.toFloat() else pose.rotationDeg,
                 followGravity = pose.followGravity,
             ),
@@ -36,9 +41,11 @@ data class PhotoConfirmation(
     fun drag(groups: ProjectGroups, dx: Float, dy: Float): PhotoConfirmation {
         val displayed = resolve(groups).state
         if (displayed.photoFooter) return this
+        val (x, y) = rotateImageAnchor(displayed.anchorX, displayed.anchorY,
+            if (displayed.followGravity) 0f else frameRotation.toFloat())
         return copy(
-            draggedAnchor = (displayed.anchorX + dx).coerceIn(0f, 1f) to
-                (displayed.anchorY + dy).coerceIn(0f, 1f),
+            draggedAnchor = (x + dx).coerceIn(0f, 1f) to
+                (y + dy).coerceIn(0f, 1f),
         )
     }
 }

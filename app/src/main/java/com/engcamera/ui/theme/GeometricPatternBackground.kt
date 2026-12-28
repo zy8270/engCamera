@@ -13,25 +13,27 @@ import androidx.compose.ui.graphics.toArgb
 
 /**
  * 编辑器预览的静态几何图案背景（用户拍板 2026-10-16）：扁平风"两座山"——
- * 两个大三角形堆叠，深/亮两套配色，替代纯色底。无动画（一次性绘制）。
+ * 两个大三角形堆叠，日间缩略图使用灰色，编辑预览使用深灰色。无动画（一次性绘制）。
  * renderPatternBitmap 为同几何的位图版，作液态玻璃的采样源（显示与折射一致）。
  */
 @Composable
-fun GeometricPatternBackground(modifier: Modifier = Modifier) {
+fun GeometricPatternBackground(modifier: Modifier = Modifier, thumbnail: Boolean = false) {
     val dark = LocalAppDarkTheme.current
-    Canvas(modifier) { drawMountains(dark) }
+    Canvas(modifier) { drawMountains(dark, thumbnail) }
 }
 
 /** 山形三色（底/后山/前山） */
-private fun mountains(dark: Boolean): Triple<Color, Color, Color> =
+private fun mountains(dark: Boolean, thumbnail: Boolean = false): Triple<Color, Color, Color> =
     if (dark) {
         Triple(Color(0xFF171A21), Color(0xFF232B3B), Color(0xFF2E3950))
+    } else if (thumbnail) {
+        Triple(Color(0xFF717376), Color(0xFF606266), Color(0xFF505256))
     } else {
-        Triple(Color(0xFFEFF2F8), Color(0xFFD8E2F0), Color(0xFFC2D1E7))
+        Triple(Color(0xFF484A4E), Color(0xFF3B3D41), Color(0xFF303236))
     }
 
-private fun DrawScope.drawMountains(dark: Boolean) {
-    val (base, back, front) = mountains(dark)
+private fun DrawScope.drawMountains(dark: Boolean, thumbnail: Boolean) {
+    val (base, back, front) = mountains(dark, thumbnail)
     drawRect(base)
     drawMountain(
         color = back,

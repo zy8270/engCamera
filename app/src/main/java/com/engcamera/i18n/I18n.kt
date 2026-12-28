@@ -202,6 +202,8 @@ private val EN_DICT: Map<String, String> = mapOf(
     "{n}秒" to "{n}s",
     "已启用延时拍照" to "Self-timer on",
     "延时拍照设置" to "Self-timer settings",
+    "相册仅显示保存目录" to "Show only the save folder in Gallery",
+    "只查看当前保存目录中的照片和视频，不含子目录" to "Only show photos and videos directly in the current save folder",
     "文件保存路径" to "Save location",
     "当前：{cur}" to "Current: {cur}",
     "选择文件夹后，照片和录像将保存到所选目录（系统将请求您授权访问该文件夹）。" to
@@ -274,8 +276,9 @@ private val EN_DICT: Map<String, String> = mapOf(
     "新建工程时，工程名自动填入水印标题" to
         "New projects auto-fill the watermark title with their name",
     "水印跟随重力" to "Follow gravity",
-    "横拍、倒置时水印文字随重力保持正向；关闭则使用固定角度" to
-        "Keep watermark text upright in any orientation; off = fixed angle",
+    "关闭后，文字、图片和角标的位置与角度固定在取景框内" to
+        "When off, text, images and badges stay fixed in the viewfinder",
+    "水印缩放" to "Watermark scale",
     "固定旋转角" to "Fixed rotation",
     "外观" to "Appearance",
     "跟随系统" to "System",

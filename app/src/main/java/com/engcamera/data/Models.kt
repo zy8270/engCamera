@@ -186,6 +186,7 @@ data class WatermarkStyle(
     // ---- v0.6.17 水印整体透明度（所有模板的模板选项顶部拉杆，10~100%）----
     /** 水印整体不透明度百分比（10~100，默认 100）；防伪码条不跟随（保持恒清晰） */
     val overallOpacity: Int = 100,
+    val watermarkScale: Int = 100,
     // ---- v0.6.21 地址选项（Issue #3 用户需求 2026-11-12）----
     /** 地址层级拼装顺序（逗号分隔 key，见 AddressParts.ALL_KEYS） */
     val addressOrder: String = AddressParts.DEFAULT_ORDER,
@@ -283,7 +284,7 @@ data class WatermarkState(
     val anchorY: Float = 1f,
     /** 重力跟随关闭时使用的固定旋转角 */
     val rotationDeg: Float = 0f,
-    /** 重力跟随开启后按重力 90° 量化旋转水印文字；位置（锚点）恒为重力参照系 */
+    /** 开启时角度和位置跟随重力，关闭时固定在取景框坐标系 */
     val followGravity: Boolean = true,
     /** 当前水印模板 id（默认=经典工程蓝，v0.6.44；内置见 TemplatePresets，用户导入的存 DataStore） */
     val templateId: String = "classic",

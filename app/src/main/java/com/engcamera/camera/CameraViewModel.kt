@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -232,7 +233,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
 
     /**
      * 实际生效的水印状态（预览与成片共用）：
-     * 重力跟随开启时旋转角取量化重力角。锚点为重力参照系（「下方」=物理重力方向）：
+     * 关闭时角度和锚点固定在取景框。开启时旋转角取量化重力角，锚点为重力参照系（「下方」=物理重力方向）：
      * 预览层负责转到屏幕系显示，成片显示系=重力系直接落位——九宫格选「下方」，
      * 竖屏横屏倒置都稳定烧在成片的物理下方（用户拍板 2026-10-16）。
      */
@@ -783,7 +784,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     /** 自定义文件保存目录（null = 默认 DCIM/Camera） */
     val saveTree: StateFlow<Pair<Uri, String>?> = container.repository.saveTree
 
-    fun setSaveTree(uri: Uri?, name: String?) = container.repository.setSaveTree(uri, name)
+    val galleryFolderOnly = container.repository.galleryFolderOnly
+
+    fun setGalleryFolderOnly(enabled: Boolean) {
+        container.repository.setGalleryFolderOnly(enabled)
+        refreshLatest()
+    }
+
+    fun setSaveTree(uri: Uri?, name: String?) {
+        container.repository.setSaveTree(uri, name)
+        refreshLatest()
+    }
 
     /** 保存调用统一走这里取自定义目录 */
     private suspend fun saveTreeUri(): Uri? = container.repository.saveTree.value?.first
@@ -1264,7 +1275,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
 
     fun refreshLatest() {
         viewModelScope.launch(Dispatchers.IO) {
-            val latest = MediaSaver.queryLatestOwnMedia(context)
+            container.repository.loaded.first { it }
+            val folder = container.repository.galleryFolder()
+            val latest = MediaSaver.queryLatestOwnMedia(context, folder)
+            if (folder != container.repository.galleryFolder()) return@launch
             _ui.update { it.copy(latestMedia = latest) }
         }
     }
@@ -1306,7 +1320,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
     fun onDragWatermark(dx: Float, dy: Float) {
         // 浮层传来的是屏幕系归一化增量，先转到重力系再写锚点（S→G = R(−roll)）：
         // 手指往物理下方拖，锚点就往「下方」方向走，任何持机方向都跟手
-        val rad = Math.toRadians(-quantizedRoll.value.toDouble())
+        val rad = Math.toRadians(if (watermark.value.followGravity) -quantizedRoll.value.toDouble() else 0.0)
         val cos = kotlin.math.cos(rad).toFloat()
         val sin = kotlin.math.sin(rad).toFloat()
         val gx = dx * cos - dy * sin
@@ -2314,7 +2328,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
         _ui.update { it.copy(collageCapturing = true) }
         playShutterIfNeeded()
         val frameRotation = frameRotationFor(quantizedRoll.value)
-        val roll = quantizedRoll.value
         // 先落 cacheDir 根，成功后再移进 collage 目录（避免失败留脏文件）
         val temp = File(context.cacheDir, "collage_${System.currentTimeMillis()}_${collageSeq}.jpg")
         // 快门瞬间冻结（与拍照确认页同款语义）
@@ -2346,7 +2359,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
                         watermark = frozenWatermark,
                         dynamic = frozenDynamic,
                         frameRotation = frameRotation,
-                        rotationDeg = roll.toFloat(),
+                        rotationDeg = frozenWatermark.rotationDeg,
                         uprightWidth = w,
                         uprightHeight = h,
                         mirror = frozenMirror,

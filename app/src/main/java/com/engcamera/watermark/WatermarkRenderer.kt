@@ -83,7 +83,8 @@ object WatermarkRenderer {
         dynamic: DynamicValues,
         blockWidthOverride: Int? = null,
     ): Block {
-        return renderNative(state, canvasWidth, dynamic, blockWidthOverride)
+        val width = (canvasWidth * (state.style.watermarkScale.coerceIn(50, 150) / 100f)).roundToInt()
+        return renderNative(state, width.coerceAtLeast(1), dynamic, blockWidthOverride)
     }
 
     // ================= 原生布局 =================
@@ -3028,14 +3029,17 @@ object WatermarkRenderer {
         canvasH: Int,
         dynamic: DynamicValues,
         rotationDeg: Float,
+        frameRotation: Int = 0,
     ): GlassGeometry? {
         if (state.style.layout != "LIQUID_GLASS") return null
         val basis = minOf(canvasW, canvasH)
         val block = render(state, basis, dynamic)
         if (block.width <= 1) return null
+        val (ax, ay) = rotateAnchor(state.anchorX, state.anchorY,
+            if (state.followGravity) 0f else frameRotation.toFloat())
         val (left, top) = positionBlock(
             canvasW, canvasH, block.contentW, block.contentH,
-            state.anchorX, state.anchorY, rotationDeg,
+            ax, ay, rotationDeg,
         )
         val st = state.style
         return GlassGeometry(
@@ -3095,7 +3099,7 @@ object WatermarkRenderer {
      *
      * @param rotationDeg 水印旋转角（预览/屏幕坐标系）
      * @param frameRotationDeg 成片相对屏幕坐标系的旋转角（EXIF 方向/视频旋转元数据）
-     * @param gravityAnchor 锚点参照系：true=state.anchorX/Y 为重力参照系（成片显示系，
+     * @param gravityAnchor 锚点参照系：true 且开启跟随时为重力参照系（成片显示系，
      *      「下方」=物理重力方向，直接使用不旋转）；false=屏幕参照系（按 frameRotation 旋进成片系）
      * @param skipGlassCard 液态玻璃只画文本块、跳过玻璃卡（视频合成：玻璃由 GPU 折射效果
      *      单独处理，文字层经本函数逐秒重渲实现时间流动）
@@ -3124,15 +3128,9 @@ object WatermarkRenderer {
         )
         val hasText = state.fields.any { it.enabled && it.type.isText }
         val e = ((frameRotationDeg % 360) + 360) % 360
-        val rad = Math.toRadians(e.toDouble())
-        val cos = kotlin.math.cos(rad).toFloat()
-        val sin = kotlin.math.sin(rad).toFloat()
-        // 锚点：重力参照系=成片显示系，直接使用；屏幕参照系按 frameRotation 旋进成片系。
-        // 水印块旋转角仍需 +e（重力跟随开启时 rotationDeg=roll，roll+e≡0，成片里文字摆正）
-        val vx = state.anchorX - 0.5f
-        val vy = state.anchorY - 0.5f
-        val ax = if (gravityAnchor) state.anchorX else 0.5f + (vx * cos - vy * sin)
-        val ay = if (gravityAnchor) state.anchorY else 0.5f + (vx * sin + vy * cos)
+        // 关闭跟随后，所有图层共用取景框到成片的坐标变换。
+        val imageRoll = if (gravityAnchor && state.followGravity) 0f else e.toFloat()
+        val (ax, ay) = rotateAnchor(state.anchorX, state.anchorY, imageRoll)
         val rot = rotationDeg + e
         // 缩放基准取短边：预览恒为竖向 3:4（宽=短边），横拍成片显示为横向（宽=长边）。
         // 若按长边缩放，横屏水印会比预览大 4/3 倍；短边在两种方向下都对应预览宽度维度。
@@ -3151,14 +3149,13 @@ object WatermarkRenderer {
         } else {
             render(state, basis, dynamic)
         }
-        val imageRoll = if (gravityAnchor) 0f else e.toFloat()
         if (block == null || block.width <= 1) {
             // 水印全关（无字段）时：图片水印、防伪码、品牌角标照样要画。
             // 没有文字块 → 图片层退回「画面正中虚拟块」，否则整张图会消失
             val imageFrame = ImageWatermark.BlockBox(0f, 0f, 0f, 0f, rot, imageRoll)
             ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, imageFrame, above = false)
             ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, imageFrame, above = true)
-            drawFrameMarks(canvas, canvasW, canvasH, state, antiFakeCode, state.navigationStamp(dynamic))
+            drawFrameMarks(canvas, canvasW, canvasH, state, antiFakeCode, state.navigationStamp(dynamic), roll = imageRoll)
             return
         }
         val drawW = block.contentW.toFloat()
@@ -3212,7 +3209,7 @@ object WatermarkRenderer {
         // 只有拉到所有字段最上方才能压住核心水印）。几何同 below 那一层（块为母体）
         ImageWatermark.drawLayer(canvas, canvasW, canvasH, state, imageBlock, above = true)
         // 防伪码/品牌角标最后画：水印块拖到右下角时它们仍在最上层可见
-        drawFrameMarks(canvas, canvasW, canvasH, state, antiFakeCode, state.navigationStamp(dynamic))
+        drawFrameMarks(canvas, canvasW, canvasH, state, antiFakeCode, state.navigationStamp(dynamic), roll = imageRoll)
     }
 
     /** 取景器、确认页和成片共用。只有选中右下格时才需避开品牌/防伪码。 */

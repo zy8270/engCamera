@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.engcamera.EngCameraApp
 import com.engcamera.i18n.I18n
+import com.engcamera.util.MediaSaver
 import com.engcamera.util.MediaSaver.MediaEntry
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -35,6 +36,7 @@ internal class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(GalleryState())
     val state = _state.asStateFlow()
 
+    private var folder: MediaSaver.SaveFolder? = null
     private var all: List<MediaEntry>? = null
     private var access: GalleryAccess? = null
     private var query: Job? = null
@@ -44,17 +46,22 @@ internal class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh(current: GalleryAccess, force: Boolean = false) {
         query?.cancel()
-        if (access != current) {
+        val scope = repo.galleryFolder()
+        if (folder != scope) filter = Filters()
+        if (access != current || folder != scope) {
             filtering?.cancel()
             all = null
             _state.update { GalleryState(copying = it.copying) }
         }
+        folder = scope
         access = current
         query =
             viewModelScope.launch {
                 try {
+                    repo.loaded.first { it }
+                    folder = repo.galleryFolder()
                     val media =
-                        withContext(Dispatchers.IO) { container.galleryIndex.load(current, force) }
+                        withContext(Dispatchers.IO) { container.galleryIndex.load(current, force, folder) }
                     val projects = repo.projects.value.projects.map { it.name }
                     if (
                         media === all &&

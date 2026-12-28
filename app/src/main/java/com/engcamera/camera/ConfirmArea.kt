@@ -147,7 +147,7 @@ internal fun ConfirmArea(
                 )
                 // 当前工程的水印浮层：置于笔画之下（标注盖水印，与保存层级一致）。
                 // 与烧录 drawOnCanvas(gravityAnchor=true) 完全同构（v210）：确认页照片
-                // 正立显示（图片系=重力系），锚点直接落位（gravityRollDeg=0）；水印块
+                // 正立显示。开启跟随时锚点直接落位，关闭时从取景框转入照片坐标系。水印块
                 // 旋转按快门时刻 frameRotation 补偿（横拍/倒置文字在成片里摆正，
                 // 水印回到照片正下方）；缩放基准取短边（横拍成片宽=长边，与烧录
                 // minOf(w,h) 一致，否则预览比成片大）。长按水印块可拖动改位（v232，
@@ -160,7 +160,7 @@ internal fun ConfirmArea(
                     onDrag = { _, _ -> },
                     modifier = Modifier.fillMaxSize(),
                     backdropProvider = photoProvider,
-                    gravityRollDeg = 0f,
+                    gravityRollDeg = if (displayed.followGravity) 0f else confirmation.frameRotation.toFloat(),
                     scaleByShortSide = true,
                     // 手势全让给标注/文字工具（水印块自带手势层会吞掉其覆盖区域的点按）
                     interactive = false,

@@ -50,15 +50,23 @@ class PhotoConfirmationTest {
         assertEquals(target.state.copy(anchorX = .25f, anchorY = .75f, rotationDeg = -90f, followGravity = true), state)
     }
 
+    @Test fun fixedAnchorSurvivesNoOpDragInEveryOrientation() {
+        for (angle in listOf(0, 90, 180, 270)) {
+            val capture = photo.copy(frameRotation = angle)
+            assertEquals(target, capture.drag(switched, 0f, 0f).resolve(switched))
+        }
+    }
+
     @Test fun photoDragStartsAtTargetAndPersistsAcrossSwitchesOnlyForThisPhoto() {
         val moved = photo.drag(switched, -.25f, .125f)
         for (current in listOf(switched, groups, switched)) {
             val shown = moved.resolve(current).state
-            assertEquals(.5f, shown.anchorX, 0f)
-            assertEquals(.375f, shown.anchorY, 0f)
+            val screen = if (shown.followGravity) shown.anchorX to shown.anchorY
+                else com.engcamera.watermark.rotateImageAnchor(shown.anchorX, shown.anchorY, 90f)
+            assertEquals(.5f to .875f, screen)
         }
         val edge = moved.drag(groups, 2f, -2f).resolve(switched).state
-        assertEquals(1f, edge.anchorX, 0f)
+        assertEquals(0f, edge.anchorX, 0f)
         assertEquals(0f, edge.anchorY, 0f)
         assertEquals(target, photo.resolve(switched))
     }

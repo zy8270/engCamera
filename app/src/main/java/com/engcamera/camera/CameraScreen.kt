@@ -1740,6 +1740,7 @@ internal fun SettingsDrawer(
     val languageMode by vm.languageMode.collectAsState()
     val updateInfo by vm.updateInfo.collectAsState()
     val showLangPicker = remember { mutableStateOf(false) }
+    val galleryFolderOnly by vm.galleryFolderOnly.collectAsState()
     val saveTree by vm.saveTree.collectAsState()
     val showSavePathDialog = remember { mutableStateOf(false) }
     // 分组内用到的状态（v0.6.18：折叠后只在展开时组合，但仍需在此取，保持单一数据源）
@@ -2152,7 +2153,7 @@ internal fun SettingsDrawer(
                 SettingsGroupBody(expandedGroup == SettingsGroup.WATERMARK) {
                     SettingsSwitchRow(
                         title = I18n.t("水印跟随重力"),
-                        desc = I18n.t("横拍、倒置时水印文字随重力保持正向；关闭则使用固定角度"),
+                        desc = I18n.t("关闭后，文字、图片和角标的位置与角度固定在取景框内"),
                         checked = watermark.followGravity,
                         onChange = { vm.setFollowGravity(it) },
                     )
@@ -2266,6 +2267,12 @@ internal fun SettingsDrawer(
                         title = I18n.t("文件保存路径"),
                         value = saveTree?.second ?: I18n.t("DCIM/Camera（默认）"),
                         onClick = { showSavePathDialog.value = true },
+                    )
+                    SettingsSwitchRow(
+                        title = I18n.t("相册仅显示保存目录"),
+                        desc = I18n.t("只查看当前保存目录中的照片和视频，不含子目录"),
+                        checked = galleryFolderOnly,
+                        onChange = { vm.setGalleryFolderOnly(it) },
                     )
                 }
                 Spacer(Modifier.height(8.dp))
@@ -2959,7 +2966,7 @@ private fun PreviewArea(
                 // 那张冻结帧渲染玻璃卡（v0.6.61）
                 glassSource = if (frozenFrame != null) null else previewView,
                 // 锚点为重力参照系：预览按当前持机方向转到屏幕系（横拍时「下方」落在预览物理下方侧）
-                gravityRollDeg = rot.toFloat(),
+                gravityRollDeg = if (effective.followGravity) rot.toFloat() else 0f,
                 // 全屏水印必须显示在实时取景器里（v0.6.57，用户需求 2026-12-05 明确纠正 v0.6.56
                 // 的"不铺 app 界面"）：用户在取景时就该看到成片会是什么样——包括这层底纹。
                 // 它只画在取景画面区域内（本浮层 = 取景框），不会溢到快门/按钮等 app UI 上。

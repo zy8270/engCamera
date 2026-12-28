@@ -275,10 +275,10 @@ object MediaSaver {
     internal val newestFirst = compareByDescending<MediaEntry> { it.sortKey() }
         .thenByDescending { it.dateAdded }.thenByDescending { it.id }
 
-    fun queryLatestOwnMedia(context: Context): MediaEntry? =
-        queryMedia(context, ownOnly = true, latestOnly = true).firstOrNull()
+    fun queryLatestOwnMedia(context: Context, folder: SaveFolder? = null): MediaEntry? =
+        queryMedia(context, ownOnly = true, latestOnly = true, folder = folder).firstOrNull()
 
-    private fun queryMedia(context: Context, ownOnly: Boolean, latestOnly: Boolean = false): List<MediaEntry> {
+    private fun queryMedia(context: Context, ownOnly: Boolean, latestOnly: Boolean = false, folder: SaveFolder? = null): List<MediaEntry> {
         if (Build.VERSION.SDK_INT < 29 &&
             context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -286,7 +286,7 @@ object MediaSaver {
         val out = mutableListOf<MediaEntry>()
         for (video in listOf(false, true)) {
             val entries = runCatching {
-                readCollection(context, video, ownOnly = ownOnly)
+                readCollection(context, video, ownOnly = ownOnly, folder = folder)
             }.getOrDefault(emptyList())
             if (latestOnly) entries.minWithOrNull(newestFirst)?.let(out::add) else out.addAll(entries)
         }
@@ -296,39 +296,77 @@ object MediaSaver {
     internal fun mediaUri(video: Boolean): Uri = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
 
-    /** 增量刷新时只取有变化的行。相册自行区分空结果、权限变化与查询失败。 */
+    /** MediaStore 中的存储卷与相对目录。 */
+    data class SaveFolder(val volume: String, val relative: String)
+
+    internal fun saveFolder(tree: Uri?): SaveFolder {
+        if (tree == null) return SaveFolder("external_primary", RELATIVE_DIR)
+        val id = if (tree.authority == "com.android.externalstorage.documents")
+            runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull() else null
+        return parseFolder(id)
+    }
+
+    // 非本地文档提供方无法映射到 MediaStore，不能回退为全库。
+    internal fun parseFolder(id: String?): SaveFolder {
+        if (id == null || ':' !in id) return SaveFolder("", "")
+        val volume = id.substringBefore(':').lowercase()
+        val relative = id.substringAfter(':').trim('/')
+        return SaveFolder(if (volume == "primary") "external_primary" else volume,
+            if (relative.isEmpty()) "/" else "$relative/")
+    }
+
     internal fun readCollection(
         context: Context, video: Boolean, ids: List<Long>? = null, ownOnly: Boolean = false,
         useGeneration: Boolean = false,
+        folder: SaveFolder? = null,
     ): List<MediaEntry> {
         if (ids != null && ids.isEmpty()) return emptyList()
         val uri = mediaUri(video)
         val columns = mutableListOf("_id", "_display_name", "date_added", "mime_type", "datetaken", "date_modified")
         if (video) columns.add(MediaStore.Video.VideoColumns.DURATION)
-        if (!ownOnly) columns.add(if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH else "_data")
+        if (!ownOnly || folder != null) columns.add(if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH else "_data")
         if (useGeneration && Build.VERSION.SDK_INT >= 30) columns.add(MediaStore.MediaColumns.GENERATION_MODIFIED)
-        val selection = when {
+        val baseSelection = when {
             ids != null -> "_id IN (${ids.joinToString(",") { "?" }})"
             ownOnly -> "_display_name LIKE ?"
             else -> null
         }
-        val args = when {
+        val baseArgs = when {
             ids != null -> ids.map { it.toString() }.toTypedArray()
             ownOnly -> arrayOf("$FILE_PREFIX%")
             else -> null
         }
+        if (folder != null && folder.volume.isBlank()) return emptyList()
+        val legacyDir = if (folder != null && Build.VERSION.SDK_INT < 29) {
+            val root = if (folder.volume == "external_primary")
+                android.os.Environment.getExternalStorageDirectory().absolutePath else "/storage/${folder.volume.uppercase()}"
+            "$root/${folder.relative.trim('/')}".trimEnd('/')
+        } else null
+        val clause = when {
+            folder == null -> null
+            Build.VERSION.SDK_INT >= 29 -> "volume_name = ? AND relative_path = ?"
+            else -> "_data LIKE ? AND _data NOT LIKE ?"
+        }
+        val pathArgs = when {
+            folder == null -> emptyArray()
+            Build.VERSION.SDK_INT >= 29 -> arrayOf(folder.volume, folder.relative)
+            else -> arrayOf("$legacyDir/%", "$legacyDir/%/%")
+        }
+        val selection = listOfNotNull(baseSelection, clause).joinToString(" AND ").ifEmpty { null }
+        val args = if (folder == null) baseArgs else (baseArgs ?: emptyArray()) + pathArgs
         val cursor = context.contentResolver.query(uri, columns.toTypedArray(), selection, args, null)
             ?: error("MediaStore unavailable")
         return cursor.use { c ->
             val duration = c.getColumnIndex("duration")
-            val folder = c.getColumnIndex(if (Build.VERSION.SDK_INT >= 29) "relative_path" else "_data")
+            val folderColumn = c.getColumnIndex(if (Build.VERSION.SDK_INT >= 29) "relative_path" else "_data")
             val generation = c.getColumnIndex("generation_modified")
             buildList {
                 while (c.moveToNext()) {
                     val id = c.getLong(0)
                     val name = c.getString(1).orEmpty()
                     if (ownOnly && !name.startsWith(FILE_PREFIX, ignoreCase = true)) continue
-                    val path = if (folder >= 0) c.getString(folder).orEmpty() else ""
+                    val path = if (folderColumn >= 0) c.getString(folderColumn).orEmpty() else ""
+                    if (legacyDir != null && path.substringBeforeLast('/') != legacyDir) continue
                     add(MediaEntry(
                         id, ContentUris.withAppendedId(uri, id), video, name, c.getLong(2),
                         if (duration >= 0) c.getLong(duration) else 0L, c.getString(3).orEmpty(),
