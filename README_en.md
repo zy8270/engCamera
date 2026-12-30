@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.82/engCamera-v0.6.82-407.apk?sha256=7fb84fdb7dac993363cdae99e35c8640e7f61713c6cf2b3618b0f3b1d81ac3c0">⬇️ Download v0.6.82 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.83/engCamera-v0.6.83-408.apk?sha256=63721214a8d632d84937da15cc6ecb158e87418d9c0ba9e74aae9ad52a9e773d">⬇️ Download v0.6.83 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -16,9 +16,9 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.82 · 407** · 2026-12-30 · [engCamera-v0.6.82-407.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.82/engCamera-v0.6.82-407.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.83 · 408** · 2026-12-30 · [engCamera-v0.6.83-408.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.83/engCamera-v0.6.83-408.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.82
+## Using v0.6.83
 
 **How do I resize the anti-forgery code?** Use the slider below the code input to adjust its size from 40% to 200% independently of the brand badge.
 
@@ -30,7 +30,7 @@ A personal-use Android camera for engineering work: watermarks are previewed liv
 
 **Upgrading from a web template?** Projects using Film Slate, Magazine or imported web templates switch to Classic Blue and retain their field contents. Use JSON to share templates between devices. To add the new camera badge, open the brand badge picker and choose the camera icon from the online images.
 
-**Renaming photos or videos?** Select files in the gallery and tap **Rename**. Edit the original name for one file or preview the first two names in a batch. For example, `Site_{time}_{num}` produces `Site_20261227_093015_001.jpg`. Each file keeps its extension.
+**Renaming photos or videos?** Select files in the gallery and tap **Rename**. For a batch, enter the prefix `Site`, start at `01` and set the step to `2` to get `Site_01.jpg`, `Site_03.jpg` and `Site_05.jpg` in selection order. Continue from the previous batch or use Advanced to insert the date, capture time or original name. Tap **Show all** to preview the results. Each file keeps its extension.
 
 - `{num}` starts at 001 in selection order. The app appends it if you omit both placeholders.
 - `{time}` uses capture time or, if unavailable, the time the file was added. Include `{num}` to distinguish photos taken in the same second.

@@ -493,8 +493,8 @@ internal fun GalleryContent(
         )
     }
     if (renameItems.isNotEmpty())
-        RenameDialog(renameItems, { renameItems = emptyList() }) { files ->
-            vm.rename(files)
+        RenameDialog(renameItems, { renameItems = emptyList() }) { files, options ->
+            vm.rename(files, options, renameItems.size)
             renameItems = emptyList()
         }
     if (confirmDelete.isNotEmpty())

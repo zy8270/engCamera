@@ -156,7 +156,7 @@ internal class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         return try { result.await() } finally { grant = null }
     }
 
-    fun rename(files: List<RenameFile>) {
+    fun rename(files: List<RenameFile>, options: BatchOptions?, batchSize: Int) {
         if (mediaWriteJob?.isActive == true) return
         val app = getApplication<Application>()
         mediaWriteJob = viewModelScope.launch {
@@ -190,7 +190,10 @@ internal class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             } catch (_: Exception) {
                 // Report partial completion even if a provider stops the batch.
             } finally {
-                if (count == files.size) clearSelection()
+                if (count == files.size) {
+                    if (files.isNotEmpty()) options?.save(app, batchSize)
+                    clearSelection()
+                }
                 message(if (count == files.size) I18n.t("重命名完成") else
                     I18n.t("有 {n} 项未按指定名称重命名，请检查权限或重名文件")
                         .replace("{n}", (files.size - count).toString()))
