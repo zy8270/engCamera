@@ -22,6 +22,7 @@ import com.engcamera.data.FieldType
 import com.engcamera.data.NavigationStamp
 import com.engcamera.data.navigationStamp
 import com.engcamera.data.WatermarkField
+import com.engcamera.data.photoCountText
 import com.engcamera.data.WatermarkState
 import com.engcamera.data.WatermarkStyle
 import com.engcamera.data.locationText
@@ -3278,7 +3279,7 @@ private fun recColorGlow(rec: Int): Int = (rec and 0x00FFFFFF) or (0x59 shl 24)
                 style.timeFormat,
             )
             FieldType.LOCATION -> f.locationText(dynamic, style)
-            FieldType.COUNT -> f.value.filter { it.isDigit() }.ifBlank { "1" }
+            FieldType.COUNT -> f.photoCountText()
             FieldType.WEATHER -> f.value.ifBlank {
                 dynamic.weather.ifBlank { com.engcamera.i18n.I18n.t("未获取天气") }
             }

@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.81/engCamera-v0.6.81-406.apk?sha256=783cedb52ef02a1a6c69ec72029ab423439832558ac1a5ee03c8906f0971a603">⬇️ Download v0.6.81 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.82/engCamera-v0.6.82-407.apk?sha256=7fb84fdb7dac993363cdae99e35c8640e7f61713c6cf2b3618b0f3b1d81ac3c0">⬇️ Download v0.6.82 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -16,9 +16,9 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.81 · 406** · 2026-12-28 · [engCamera-v0.6.81-406.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.81/engCamera-v0.6.81-406.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.82 · 407** · 2026-12-30 · [engCamera-v0.6.82-407.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.82/engCamera-v0.6.82-407.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.81
+## Using v0.6.82
 
 **How do I resize the anti-forgery code?** Use the slider below the code input to adjust its size from 40% to 200% independently of the brand badge.
 

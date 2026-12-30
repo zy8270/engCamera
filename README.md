@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · 工程水印相机 · engineering Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.81/engCamera-v0.6.81-406.apk?sha256=783cedb52ef02a1a6c69ec72029ab423439832558ac1a5ee03c8906f0971a603">⬇️ 下载安卓版 v0.6.81（Cloudflare 镜像）</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.82/engCamera-v0.6.82-407.apk?sha256=7fb84fdb7dac993363cdae99e35c8640e7f61713c6cf2b3618b0f3b1d81ac3c0">⬇️ 下载安卓版 v0.6.82（Cloudflare 镜像）</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases 备用</a>
   ·
@@ -33,9 +33,9 @@
 
 ---
 
-**v0.6.81 · 406** · 2026-12-28 · [engCamera-v0.6.81-406.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.81/engCamera-v0.6.81-406.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
+**v0.6.82 · 407** · 2026-12-30 · [engCamera-v0.6.82-407.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.82/engCamera-v0.6.82-407.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
 
-## v0.6.81 使用指南
+## v0.6.82 使用指南
 
 **怎样调整防伪码大小？** 打开防伪码设置，用输入框下方的滑杆调节大小（40%–200%）。品牌角标的大小可单独设置。
 

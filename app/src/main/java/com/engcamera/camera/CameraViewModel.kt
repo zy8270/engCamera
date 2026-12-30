@@ -1265,7 +1265,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app),
             annotateOutput(out, upright.height, annotations, textItems)
             MediaSaver.saveBitmap(context, out, treeUri = saveTreeUri(), projectName = currentProjectName())
             withContext(Dispatchers.Main.immediate) {
-                container.repository.onPhotoSaved(projectId, effective, countPhoto = false)
+                container.repository.onPhotoSaved(projectId, effective)
             }
         } finally {
             upright.recycle()

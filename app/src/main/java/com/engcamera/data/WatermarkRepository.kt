@@ -799,11 +799,11 @@ class WatermarkRepository(private val context: Context) {
     }
 
     /** 成片保存成功后在主线程调用。保存期间如已切组，只递增原目标工程，不能影响新组。 */
-    fun onPhotoSaved(projectId: String, saved: WatermarkState, countPhoto: Boolean = true) {
+    fun onPhotoSaved(projectId: String, saved: WatermarkState) {
         val groups = _projects.value
         val entry = groups.projects.firstOrNull { it.id == projectId } ?: return
         val timed = entry.state.advancePhotoTime(saved)
-        val next = if (countPhoto) timed.incrementPhotoCount() else timed
+        val next = timed.incrementPhotoCount()
         if (next === entry.state) return
         if (groups.current == projectId) {
             update { next }

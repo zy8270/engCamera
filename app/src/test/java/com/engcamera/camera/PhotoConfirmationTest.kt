@@ -8,11 +8,25 @@ import com.engcamera.data.TemplatePresets
 import com.engcamera.data.WatermarkField
 import com.engcamera.data.WatermarkState
 import com.engcamera.data.incrementPhotoCount
+import com.engcamera.data.photoCountText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
 
 class PhotoConfirmationTest {
+    @Test fun consecutivePhotosAdvanceFromTheDisplayedCount() {
+        for (initial in listOf("", "1", "计数")) {
+            val count = WatermarkField("count", FieldType.COUNT, "计数", initial, enabled = true)
+            var state = WatermarkState(fields = listOf(count))
+            val displayed = List(3) {
+                val text = state.fields.single().photoCountText()
+                state = state.incrementPhotoCount()
+                text
+            }
+            assertEquals(listOf("1", "2", "3"), displayed)
+        }
+    }
+
     private val original = ProjectGroupEntry("a", "甲", WatermarkState(anchorX = .25f, anchorY = .75f))
     private val target = ProjectGroupEntry("b", "乙", WatermarkState(
         fields = listOf(

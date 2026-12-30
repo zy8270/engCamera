@@ -516,13 +516,15 @@ data class TemplateExport(
     val state: WatermarkState,
 )
 
+/** 模板切换可能产生空值，显示和递增必须使用同一个起点。 */
+internal fun WatermarkField.photoCountText() = value.filter { it.isDigit() }.ifBlank { "1" }
+
 /** 未启用计数时保持原值。成片显示保存前的数值，下一张才使用新数值。 */
 internal fun WatermarkState.incrementPhotoCount(): WatermarkState {
     if (fields.none { it.type == FieldType.COUNT && it.enabled }) return this
     return copy(fields = fields.map { field ->
         if (field.type == FieldType.COUNT && field.enabled) {
-            val value = field.value.filter { it.isDigit() }.toIntOrNull() ?: 0
-            field.copy(value = (value + 1).toString())
+            field.copy(value = field.photoCountText().toBigInteger().inc().toString())
         } else field
     })
 }
