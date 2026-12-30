@@ -283,6 +283,6 @@ minSdk 24（Android 7.0+），targetSdk 36。
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.1](LICENSE)
 
 内置的 Noto Sans SC 字体采用 [SIL Open Font License 1.1](app/src/main/assets/fonts/OFL-NotoSansSC.txt)。

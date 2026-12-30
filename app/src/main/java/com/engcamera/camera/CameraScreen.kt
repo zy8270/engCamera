@@ -2316,7 +2316,7 @@ internal fun SettingsDrawer(
                         context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
                     }.getOrDefault(0L)
                     Text(
-                        "Rnzhy 2026.12.03 $versionCode engCamera MIT",
+                        "Rnzhy 2026.12.03 $versionCode engCamera MITNC-1.1",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

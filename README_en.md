@@ -265,6 +265,6 @@ Defaults to `DCIM/Camera/` with the `engCamera_` prefix plus the current project
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.1](LICENSE)
 
 The bundled Noto Sans SC fonts are distributed under the [SIL Open Font License 1.1](app/src/main/assets/fonts/OFL-NotoSansSC.txt).
