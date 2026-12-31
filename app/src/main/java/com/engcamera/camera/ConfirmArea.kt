@@ -228,6 +228,7 @@ internal fun AnnotationFrame(
         modifier
             .padding(10.dp)
             .then(if (fitFrameToPhoto) Modifier.fitConfirmationPhoto(compositeAr) else Modifier)
+            .then(if (fitFrameToPhoto && hasPhoto) Modifier.annotationMagnifier() else Modifier)
             // clip 先于 border 且同半径（v231 修四角溢出）：内容裁到外缘曲线，描边
             // （向内 3dp、画在上层）恰好盖住 [内缘..外缘] 环带——照片角不会露出
             // 描边内缘之外（旧序 border→clip(10dp) 会留 1dp 角缝）
@@ -276,7 +277,6 @@ internal fun AnnotationFrame(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .then(if (fitFrameToPhoto) Modifier.annotationMagnifier() else Modifier)
                     .graphicsLayer {
                         scaleX = zoom
                         scaleY = zoom

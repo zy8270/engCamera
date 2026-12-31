@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · 工程水印相机 · engineering Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.83/engCamera-v0.6.83-408.apk?sha256=63721214a8d632d84937da15cc6ecb158e87418d9c0ba9e74aae9ad52a9e773d">⬇️ 下载安卓版 v0.6.83（Cloudflare 镜像）</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.85/engCamera-v0.6.85-410.apk?sha256=afe2a9a6776e11d4c23057ae5d9e67795ab1f50a75dd49b06e1a89cb64ebefdc">⬇️ 下载安卓版 v0.6.85（Cloudflare 镜像）</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases 备用</a>
   ·
@@ -33,9 +33,9 @@
 
 ---
 
-**v0.6.83 · 408** · 2026-12-30 · [engCamera-v0.6.83-408.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.83/engCamera-v0.6.83-408.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
+**v0.6.85 · 410** · 2026-12-31 · [engCamera-v0.6.85-410.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.85/engCamera-v0.6.85-410.apk) · [使用指南](https://engcamera.vgcad.com/wiki/start) · [版本记录](交付说明.md)
 
-## v0.6.83 使用指南
+## v0.6.85 使用指南
 
 **怎样调整防伪码大小？** 打开防伪码设置，用输入框下方的滑杆调节大小（40%–200%）。品牌角标的大小可单独设置。
 
@@ -53,7 +53,7 @@
 - `{time}` 取拍摄时间，缺失时用入库时间。遇到同一秒拍摄的照片，可以加上 `{num}` 区分。
 - 同一目录中已有同名文件，或同一批生成了重复名称时，会提示冲突文件名，修改后再提交。更改工程照片的文件名可能影响工程筛选。
 
-**标注时手指挡住画面？** 在拍照确认页单指按住照片，方形放大镜会跟随手指，显示触点附近的 2 倍画面。靠近顶部时窗口移到下方。松手或双指缩放时窗口隐藏，保存的照片里不会出现放大镜。
+**标注时手指挡住画面？** 在拍照确认页单指按住照片，方形放大镜会跟随手指，显示触点附近的 2 倍画面。放大镜始终在指尖上方，可以越过照片上沿。靠近屏幕顶部时，窗口会自动缩小。松手或双指缩放时窗口隐藏，保存的照片里不会出现放大镜。
 
 **想修改长文件名的开头？** 把光标拖向输入框左边缘，前面的文字会逐渐显示。向右拖可返回末尾。工程名、搜索框和水印文字也支持这种操作。
 

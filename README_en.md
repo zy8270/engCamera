@@ -5,7 +5,7 @@
 <h1 align="center">engCamera · Engineering Watermark Camera</h1>
 
 <p align="center">
-  <a href="https://dl.mlmm.eu.org/releases/v0.6.83/engCamera-v0.6.83-408.apk?sha256=63721214a8d632d84937da15cc6ecb158e87418d9c0ba9e74aae9ad52a9e773d">⬇️ Download v0.6.83 for Android (Cloudflare mirror)</a>
+  <a href="https://dl.mlmm.eu.org/releases/v0.6.85/engCamera-v0.6.85-410.apk?sha256=afe2a9a6776e11d4c23057ae5d9e67795ab1f50a75dd49b06e1a89cb64ebefdc">⬇️ Download v0.6.85 for Android (Cloudflare mirror)</a>
   <br/>
   <a href="https://github.com/zy8270/engCamera/releases/latest">GitHub Releases (fallback)</a>
   ·
@@ -16,9 +16,9 @@
 
 A personal-use Android camera for engineering work: watermarks are previewed live before you shoot and **burned into** the final JPEG / MP4. It can also batch-watermark existing photos and videos from your gallery, multiple **project profiles** switch the whole watermark set in one tap, and bursts of shots can be **stitched into a single red-header record sheet**. No ads, no sign-in, no cloud sync.
 
-**v0.6.83 · 408** · 2026-12-30 · [engCamera-v0.6.83-408.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.83/engCamera-v0.6.83-408.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
+**v0.6.85 · 410** · 2026-12-31 · [engCamera-v0.6.85-410.apk](https://github.com/zy8270/engCamera/releases/download/v0.6.85/engCamera-v0.6.85-410.apk) · [User guide in Chinese](https://engcamera.vgcad.com/wiki/start) · [Version history in Chinese](交付说明.md)
 
-## Using v0.6.83
+## Using v0.6.85
 
 **How do I resize the anti-forgery code?** Use the slider below the code input to adjust its size from 40% to 200% independently of the brand badge.
 
@@ -36,7 +36,7 @@ A personal-use Android camera for engineering work: watermarks are previewed liv
 - `{time}` uses capture time or, if unavailable, the time the file was added. Include `{num}` to distinguish photos taken in the same second.
 - If a name conflicts with another file in the folder or batch, edit the name shown in the warning and try again. Renaming can affect project filters.
 
-**Is your finger covering an annotation?** Press and drag on the photo confirmation screen. A square magnifier shows the area under your finger at 2× and moves below your finger near the top edge. It disappears when you lift your finger or pinch to zoom. It stays out of saved photos.
+**Is your finger covering an annotation?** Press and drag on the photo confirmation screen. A square magnifier shows the area under your finger at 2× and stays above your fingertip, even beyond the top edge of the photo. The window shrinks near the top of the screen. It disappears when you lift your finger or pinch to zoom. It stays out of saved photos.
 
 **Editing a long name?** Drag the cursor toward either edge to scroll through file names, project names, searches and watermark text.
 

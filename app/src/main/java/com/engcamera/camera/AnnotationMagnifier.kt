@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.dp
 
 /** Observe touches outside the zoom transform. The existing annotation tools own the gestures. */
@@ -21,7 +23,8 @@ import androidx.compose.ui.unit.dp
 internal fun Modifier.annotationMagnifier(): Modifier {
     val scene = rememberGraphicsLayer()
     var finger by remember { mutableStateOf<Offset?>(null) }
-    return pointerInput(Unit) {
+    var frameTop by remember { mutableFloatStateOf(0f) }
+    return onGloballyPositioned { frameTop = it.positionInWindow().y }.pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             try {
@@ -46,7 +49,7 @@ internal fun Modifier.annotationMagnifier(): Modifier {
         // Replay the same photo, watermark and live strokes twice without a bitmap readback.
         scene.record { this@drawWithContent.drawContent() }
         drawLayer(scene)
-        val lens = lensBounds(size, point, density) ?: return@drawWithContent
+        val lens = lensBounds(size, point, density, frameTop) ?: return@drawWithContent
         val origin = lens.topLeft
         val left = lens.left
         val top = lens.top
@@ -66,12 +69,14 @@ internal fun Modifier.annotationMagnifier(): Modifier {
     }
 }
 
-internal fun lensBounds(frame: Size, point: Offset, density: Float): Rect? {
+internal fun lensBounds(frame: Size, point: Offset, density: Float, frameTop: Float): Rect? {
     val pad = 6f * density
-    val gap = minOf(38f * density, frame.height / 6)
-    val side = minOf(108f * density, frame.width - 2 * pad, frame.height / 2 - pad - gap)
+    // 只在接近窗口顶部时缩小镜框，始终留在指尖上方。
+    val room = frameTop + point.y - pad
+    val gap = (room - 108f * density).coerceIn(24f * density, 38f * density)
+    val side = minOf(108f * density, frame.width - 2 * pad, maxOf(32f * density, room - gap))
     if (side <= 0f) return null
     val left = (point.x - side / 2).coerceIn(pad, maxOf(pad, frame.width - pad - side))
-    val top = if (point.y >= side + gap + pad) point.y - side - gap else point.y + gap
+    val top = point.y - side - gap
     return Rect(left, top, left + side, top + side)
 }

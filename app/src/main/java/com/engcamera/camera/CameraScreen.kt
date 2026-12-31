@@ -1038,6 +1038,7 @@ fun CameraScreen(
                 ratio = ui.frameRatio,
                 // 底栏与照片整体放进两栏之间，长画幅的二维码也不会缩到快门后面。
                 live = live && !below,
+                confirming = ui.confirming && !ui.annotating,
                 onBottomBarPositioned = { y -> bottomBarTop.floatValue = y.toFloat() },
                 topBar = {
                     // 顶部控制条：闪光灯左、设置右；图标角度随重力，位置不变
@@ -2278,7 +2279,7 @@ internal fun SettingsDrawer(
                 Spacer(Modifier.height(8.dp))
                 }
 
-                // 署名固定置底（不随设置内容滚动；发布日期随版本更新）；
+                // 署名固定置底，不随设置内容滚动。
                 // 有新版本时此处改为更新提示（带红点，点击打开 Release 页，用户需求 2026-10-22）
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 val update = updateInfo
@@ -2311,12 +2312,12 @@ internal fun SettingsDrawer(
                         )
                     }
                 } else {
-                    // versionCode 运行时读取（发布日期随版本手更）
                     val versionCode = runCatching {
-                        context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+                        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                        androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)
                     }.getOrDefault(0L)
                     Text(
-                        "Rnzhy 2026.12.03 $versionCode engCamera MITNC-1.1",
+                        "Rnzhy $versionCode engCamera MITNC",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

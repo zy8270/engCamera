@@ -16,20 +16,25 @@ class EditingGeometryTest {
         assertEquals(8, caretScrollTarget(10, 10, 8, 28))
     }
 
-    @Test fun squareStaysInsideFrameAndClearOfTouch() {
+    @Test fun lensAlwaysAboveTouchEvenOutsidePhoto() {
         for (size in listOf(Size(360f, 480f), Size(480f, 180f), Size(90f, 320f))) {
             for (x in listOf(0f, size.width / 2, size.width)) {
                 for (y in 0..size.height.toInt()) {
                     val point = Offset(x, y.toFloat())
-                    val lens = requireNotNull(lensBounds(size, point, 1f))
+                    val lens = requireNotNull(lensBounds(size, point, 1f, 80f))
                     assertEquals(lens.width, lens.height, 0.001f)
                     assertTrue(lens.left >= 0 && lens.right <= size.width)
-                    assertTrue(lens.top >= 0 && lens.bottom <= size.height)
-                    assertTrue(lens.top > point.y || lens.bottom < point.y)
-                    if (y == 0) assertTrue(lens.top > point.y)
-                    if (point.y >= size.height / 2) assertTrue(lens.bottom < point.y)
+                    assertTrue(lens.top >= -74f)
+                    assertTrue(lens.bottom <= point.y - 24f)
+                    if (y == 0) assertTrue(lens.bottom < 0f)
                 }
             }
         }
+    }
+
+    @Test fun fullSizeLensFitsAboveShortLandscapePhoto() {
+        val lens = requireNotNull(lensBounds(Size(960f, 180f), Offset(480f, 0f), 2f, 320f))
+        assertEquals(216f, lens.width, 0.001f)
+        assertEquals(-76f, lens.bottom, 0.001f)
     }
 }

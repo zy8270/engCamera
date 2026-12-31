@@ -60,6 +60,7 @@ internal fun CameraViewportLayout(
     ratio: FrameRatio,
     live: Boolean,
     onBottomBarPositioned: (Int) -> Unit,
+    confirming: Boolean,
     topBar: @Composable () -> Unit,
     frame: @Composable () -> Unit,
     controls: @Composable () -> Unit,
@@ -78,7 +79,8 @@ internal fun CameraViewportLayout(
     Layout(
         modifier = modifier,
         content = {
-            Box(Modifier.clipToBounds(), contentAlignment = Alignment.Center) { frame() }
+            // 确认页的照片单独裁剪，放大镜可以越过画框覆盖顶栏。
+            Box(if (confirming) Modifier else Modifier.clipToBounds(), contentAlignment = Alignment.Center) { frame() }
             Box { controls() }
             Spacer(Modifier.background(backdrop))
             Box { topBar() }
@@ -102,7 +104,7 @@ internal fun CameraViewportLayout(
             preview.place(g.frameLeft, g.frameTop)
             if (g.bottomOverlap > 0) scrim.place(g.frameLeft, g.controlsBottom)
             floating.place(0, g.controlsTop)
-            top.place(0, 0)
+            top.place(0, 0, zIndex = if (confirming) -1f else 0f)
             hintBar.place(0, g.controlsBottom)
             val bottomY = g.controlsBottom + hintBar.height
             bottom.place(0, bottomY)
